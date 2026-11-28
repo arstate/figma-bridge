@@ -11,9 +11,24 @@ import type { Tool } from "./tools/registry";
 import { text } from "./tools/registry";
 import { InitializeParams, RpcRequest, ToolsCallParams, isNotification } from "./rpc";
 
-export const SERVER_INFO = { name: "figma-bridge", version: "0.3.0" };
+export const SERVER_INFO = { name: "figma-bridge", version: "0.3.1-opt" };
 
 const TOOLS: Record<string, Tool> = { ...readTools, ...mutateTools, ...pageTools };
+
+const SLIM_TOOL_NAMES = new Set([
+  "get_basic_info",
+  "get_selection",
+  "get_tree_summary",
+  "get_node",
+  "get_layout",
+  "find_nodes",
+  "get_screenshot",
+  "export_node",
+  "create_svg",
+  "update_text",
+  "execute",
+]);
+const SLIM_MODE = process.env.FIGMA_BRIDGE_SLIM === "1";
 
 function reply(id: unknown, result: unknown) {
   return { jsonrpc: "2.0", id, result };
@@ -44,15 +59,19 @@ export async function handle(raw: unknown) {
       return undefined;
     case "ping":
       return reply(id, {});
-    case "tools/list":
+    case "tools/list": {
+      const entries = Object.entries(TOOLS).filter(
+        ([name]) => !SLIM_MODE || SLIM_TOOL_NAMES.has(name),
+      );
       return reply(id, {
-        tools: Object.entries(TOOLS).map(([name, t]) => ({
+        tools: entries.map(([name, t]) => ({
           name,
           description: t.description,
           inputSchema: t.inputSchema,
           ...(t.annotations ? { annotations: t.annotations } : {}),
         })),
       });
+    }
     case "tools/call":
       return toolsCall(id, params);
     default:

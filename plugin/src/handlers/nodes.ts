@@ -2,6 +2,15 @@ import { z } from "./schema";
 import { method, requireNode } from "./protocol";
 import { serialize, bytesToBase64, base64ToBytes, MIME_BY_FORMAT } from "./serialize";
 
+const loadedFonts = new Set<string>();
+
+async function loadFontCached(font: { family: string; style: string }) {
+  const key = `${font.family}::${font.style}`;
+  if (loadedFonts.has(key)) return;
+  await figma.loadFontAsync(font);
+  loadedFonts.add(key);
+}
+
 const parentOf = async (parentId?: string) => {
   if (!parentId) return figma.currentPage;
   return requireNode<SceneNode & { appendChild: (n: BaseNode) => void }>(parentId);
@@ -68,9 +77,11 @@ export const createText = method(
   }),
   async (p) => {
     const parent = await parentOf(p.parentId);
+    const font = p.fontName ?? { family: "Inter", style: "Regular" };
+    await loadFontCached(font);
     const text = figma.createText();
     text.name = p.name ?? "Text";
-    if (p.fontName) text.fontName = p.fontName;
+    text.fontName = font;
     text.characters = p.characters;
     if (p.fontSize !== undefined) text.fontSize = p.fontSize;
     if (p.fills) text.fills = p.fills;
@@ -326,8 +337,133 @@ export const ping = method(z.object({}), () => ({
   page: figma.currentPage.name,
 }));
 
+const hexToRgb = (h: string) => {
+  const c = h.replace("#", "");
+  return {
+    r: parseInt(c.slice(0, 2), 16) / 255,
+    g: parseInt(c.slice(2, 4), 16) / 255,
+    b: parseInt(c.slice(4, 6), 16) / 255,
+  };
+};
+
+const BRIDGE_HELPERS = {
+  hex: hexToRgb,
+  font: (family: string, style = "Regular") => loadFontCached({ family, style }),
+  solid: (h: string, opacity?: number): Paint[] => [
+    { type: "SOLID", color: hexToRgb(h), ...(opacity !== undefined ? { opacity } : {}) },
+  ],
+  shadow: (dx = 0, dy = 4, blur = 12, color = "#000000", alpha = 0.15): Effect[] => [
+    {
+      type: "DROP_SHADOW",
+      color: { ...hexToRgb(color), a: alpha },
+      offset: { x: dx, y: dy },
+      radius: blur,
+      spread: 0,
+      visible: true,
+      blendMode: "NORMAL",
+    },
+  ],
+  frame: (
+    parent: (BaseNode & ChildrenMixin) | null,
+    o: {
+      name?: string; x?: number; y?: number; w?: number; h?: number;
+      fill?: string; radius?: number; stroke?: string; strokeWeight?: number;
+      layout?: "HORIZONTAL" | "VERTICAL" | "NONE"; gap?: number;
+      pad?: number; px?: number; py?: number; clip?: boolean; shadow?: Effect[];
+    } = {},
+  ) => {
+    const f = figma.createFrame();
+    if (o.name) f.name = o.name;
+    if (o.w !== undefined || o.h !== undefined) f.resize(o.w ?? 100, o.h ?? 100);
+    if (o.x !== undefined) f.x = o.x;
+    if (o.y !== undefined) f.y = o.y;
+    if (o.fill) f.fills = BRIDGE_HELPERS.solid(o.fill);
+    if (o.radius !== undefined) f.cornerRadius = o.radius;
+    if (o.stroke) {
+      f.strokes = BRIDGE_HELPERS.solid(o.stroke);
+      f.strokeWeight = o.strokeWeight ?? 1;
+    }
+    if (o.layout && o.layout !== "NONE") {
+      f.layoutMode = o.layout;
+      if (o.gap !== undefined) f.itemSpacing = o.gap;
+      if (o.pad !== undefined) f.paddingLeft = f.paddingRight = f.paddingTop = f.paddingBottom = o.pad;
+      if (o.px !== undefined) f.paddingLeft = f.paddingRight = o.px;
+      if (o.py !== undefined) f.paddingTop = f.paddingBottom = o.py;
+    }
+    if (o.clip !== undefined) f.clipsContent = o.clip;
+    if (o.shadow) f.effects = o.shadow;
+    (parent ?? figma.currentPage).appendChild(f);
+    return f;
+  },
+  text: async (
+    parent: (BaseNode & ChildrenMixin) | null,
+    str: string,
+    o: {
+      name?: string; x?: number; y?: number; size?: number;
+      family?: string; style?: string; fill?: string; w?: number;
+      align?: "LEFT" | "CENTER" | "RIGHT" | "JUSTIFIED";
+    } = {},
+  ) => {
+    const fn = { family: o.family ?? "Inter", style: o.style ?? "Regular" };
+    await loadFontCached(fn);
+    const t = figma.createText();
+    t.fontName = fn;
+    t.characters = str;
+    if (o.name) t.name = o.name;
+    if (o.size !== undefined) t.fontSize = o.size;
+    if (o.fill) t.fills = BRIDGE_HELPERS.solid(o.fill);
+    if (o.align) t.textAlignHorizontal = o.align;
+    if (o.w !== undefined) {
+      t.textAutoResize = "HEIGHT";
+      t.resize(o.w, t.height);
+    }
+    if (o.x !== undefined) t.x = o.x;
+    if (o.y !== undefined) t.y = o.y;
+    (parent ?? figma.currentPage).appendChild(t);
+    return t;
+  },
+  rect: (
+    parent: (BaseNode & ChildrenMixin) | null,
+    o: {
+      name?: string; x?: number; y?: number; w?: number; h?: number;
+      fill?: string; radius?: number; stroke?: string; strokeWeight?: number; shadow?: Effect[];
+    } = {},
+  ) => {
+    const r = figma.createRectangle();
+    if (o.name) r.name = o.name;
+    r.resize(o.w ?? 100, o.h ?? 100);
+    if (o.x !== undefined) r.x = o.x;
+    if (o.y !== undefined) r.y = o.y;
+    if (o.fill) r.fills = BRIDGE_HELPERS.solid(o.fill);
+    if (o.radius !== undefined) r.cornerRadius = o.radius;
+    if (o.stroke) {
+      r.strokes = BRIDGE_HELPERS.solid(o.stroke);
+      r.strokeWeight = o.strokeWeight ?? 1;
+    }
+    if (o.shadow) r.effects = o.shadow;
+    (parent ?? figma.currentPage).appendChild(r);
+    return r;
+  },
+  overlaps: (root: BaseNode & ChildrenMixin) => {
+    const boxes = root.children
+      .filter((c) => "absoluteBoundingBox" in c && c.visible && (c as SceneNode).absoluteBoundingBox)
+      .map((c) => ({ id: c.id, name: c.name, b: (c as SceneNode).absoluteBoundingBox! }));
+    const hits: Array<{ a: string; b: string }> = [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const A = boxes[i].b;
+        const B = boxes[j].b;
+        if (A.x < B.x + B.width && A.x + A.width > B.x && A.y < B.y + B.height && A.y + A.height > B.y) {
+          hits.push({ a: `${boxes[i].name}(${boxes[i].id})`, b: `${boxes[j].name}(${boxes[j].id})` });
+        }
+      }
+    }
+    return hits;
+  },
+};
+
 export const execute = method(z.object({ code: z.string() }), async ({ code }) => {
-  const fn = new Function("figma", `"use strict";\nreturn (async () => {\n${code}\n})();`);
-  return { value: serialize(await fn(figma)) };
+  const fn = new Function("figma", "$", `"use strict";\nreturn (async () => {\n${code}\n})();`);
+  return { value: serialize(await fn(figma, BRIDGE_HELPERS)) };
 });
 

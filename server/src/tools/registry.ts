@@ -34,8 +34,11 @@ export function text(t: string): Content[] {
   return [{ type: "text", text: clipped }];
 }
 
+const COMPACT_JSON =
+  process.env.FIGMA_BRIDGE_COMPACT === "1" || process.env.FIGMA_BRIDGE_SLIM === "1";
+
 export function json(v: unknown): Content[] {
-  return text(JSON.stringify(v, null, 2));
+  return text(COMPACT_JSON ? JSON.stringify(v) : JSON.stringify(v, null, 2));
 }
 
 export function image(data: string, mimeType: string): Content {

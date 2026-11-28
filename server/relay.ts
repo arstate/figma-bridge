@@ -56,6 +56,8 @@ Bun.serve({
     return undefined;
   },
   websocket: {
+    idleTimeout: 120,
+    maxPayloadLength: 16 * 1024 * 1024,
     open(ws: any) {
       const role = ws.data.role;
       console.log(`[relay] ${role} connected`);
@@ -127,6 +129,7 @@ Bun.serve({
       if (ws.data.role === "plugin") {
         if (pluginSocket === ws) {
           pluginSocket = null;
+          lastSelection = null;
           rejectAllPending(new Error("Figma disconnected mid-call. Re-run the plugin and retry."));
         }
       } else {

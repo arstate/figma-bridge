@@ -122,55 +122,55 @@
   };
 
   // node_modules/remeda/dist/lazyDataLastImpl--3B10z3s.js
-  function e(e2, t, n) {
-    let r = (n2) => e2(n2, ...t);
+  function e(e, t, n) {
+    let r = (n) => e(n, ...t);
     return n === undefined ? r : Object.assign(r, { lazy: n, lazyArgs: t });
   }
 
   // node_modules/remeda/dist/purry.js
-  function t(t2, n, r) {
-    let i = t2.length - n.length;
+  function t(t, n, r) {
+    let i = t.length - n.length;
     if (i === 0)
-      return t2(...n);
+      return t(...n);
     if (i === 1)
-      return e(t2, n, r);
+      return e(t, n, r);
     throw Error(`Wrong number of arguments`);
   }
 
   // node_modules/remeda/dist/withPrecision-DXRugSn5.js
-  var e2 = (e3) => (n, r) => {
+  var e2 = (e) => (n, r) => {
     if (r === 0)
-      return e3(n);
+      return e(n);
     if (Math.abs(r) > 15)
       throw RangeError(`precision must be between -15 and 15`);
     if (!Number.isSafeInteger(r))
       throw TypeError(`precision must be an integer: ${r.toString()}`);
-    return Number.isNaN(n) || !Number.isFinite(n) ? e3(n) : t2(e3(t2(n, r)), -r);
+    return Number.isNaN(n) || !Number.isFinite(n) ? e(n) : t2(e(t2(n, r)), -r);
   };
-  function t2(e3, t3) {
-    let [n, r] = e3.toString().split(`e`, 2), i = `${n}e${((r === undefined ? 0 : Number(r)) + t3).toString()}`;
+  function t2(e, t) {
+    let [n, r] = e.toString().split(`e`, 2), i = `${n}e${((r === undefined ? 0 : Number(r)) + t).toString()}`;
     return Number(i);
   }
 
   // node_modules/remeda/dist/chunk.js
-  function t3(...t4) {
-    return t(n, t4);
+  function t3(...t2) {
+    return t(n, t2);
   }
-  function n(e3, t4) {
-    if (t4 < 1)
-      throw RangeError(`chunk: A chunk size of '${t4.toString()}' would result in an infinite array`);
-    if (e3.length === 0)
+  function n(e, t) {
+    if (t < 1)
+      throw RangeError(`chunk: A chunk size of '${t.toString()}' would result in an infinite array`);
+    if (e.length === 0)
       return [];
-    if (t4 >= e3.length)
-      return [[...e3]];
-    let n2 = Math.ceil(e3.length / t4), r = Array(n2);
-    if (t4 === 1)
-      for (let [t5, n3] of e3.entries())
-        r[t5] = [n3];
+    if (t >= e.length)
+      return [[...e]];
+    let n = Math.ceil(e.length / t), r = Array(n);
+    if (t === 1)
+      for (let [t, n] of e.entries())
+        r[t] = [n];
     else
-      for (let i = 0;i < n2; i += 1) {
-        let n3 = i * t4;
-        r[i] = e3.slice(n3, n3 + t4);
+      for (let i = 0;i < n; i += 1) {
+        let n = i * t;
+        r[i] = e.slice(n, n + t);
       }
     return r;
   }
@@ -179,123 +179,123 @@
   var t4 = { done: false, hasNext: false };
 
   // node_modules/remeda/dist/pipe.js
-  function t5(e3, ...t6) {
-    let i = e3, o = t6.map((e4) => (`lazy` in e4) ? { lazyEvaluator: e4.lazy(...e4.lazyArgs), isSingle: e4.lazy.single ?? false, index: 0, items: [] } : undefined), s = 0;
-    for (;s < t6.length; ) {
+  function t5(e, ...t) {
+    let i = e, o = t.map((e) => (`lazy` in e) ? { lazyEvaluator: e.lazy(...e.lazyArgs), isSingle: e.lazy.single ?? false, index: 0, items: [] } : undefined), s = 0;
+    for (;s < t.length; ) {
       if (o[s] === undefined || !a(i)) {
-        let e5 = t6[s];
-        i = e5(i), s += 1;
+        let e = t[s];
+        i = e(i), s += 1;
         continue;
       }
-      let e4 = n2(o, s), c = r(i, e4), { isSingle: l } = e4.at(-1);
-      i = l ? c[0] : c, s += e4.length;
+      let e = n2(o, s), c = r(i, e), { isSingle: l } = e.at(-1);
+      i = l ? c[0] : c, s += e.length;
     }
     return i;
   }
-  function n2(e3, t6) {
-    let n3 = [];
-    for (let r = t6;r < e3.length; r++) {
-      let t7 = e3[r];
-      if (t7 === undefined || (n3.push(t7), t7.isSingle))
+  function n2(e, t) {
+    let n = [];
+    for (let r = t;r < e.length; r++) {
+      let t = e[r];
+      if (t === undefined || (n.push(t), t.isSingle))
         break;
     }
-    return n3;
+    return n;
   }
-  function r(e3, t6) {
-    let n3 = [];
-    for (let r2 of e3)
-      if (i(r2, n3, t6))
+  function r(e, t) {
+    let n = [];
+    for (let r of e)
+      if (i(r, n, t))
         break;
-    return n3;
+    return n;
   }
-  function i(t6, n3, r2) {
-    if (r2.length === 0)
-      return n3.push(t6), false;
-    let a = t6, o = t4, s = false;
-    for (let [e3, { items: t7, lazyEvaluator: c }] of r2.entries())
-      if (t7.push(a), o = c(a, t7.length - 1, t7), o.done && (s = true), o.hasNext) {
+  function i(t, n, r) {
+    if (r.length === 0)
+      return n.push(t), false;
+    let a = t, o = t4, s = false;
+    for (let [e, { items: t, lazyEvaluator: c }] of r.entries())
+      if (t.push(a), o = c(a, t.length - 1, t), o.done && (s = true), o.hasNext) {
         if (o.hasMany ?? false) {
-          for (let t8 of o.next)
-            if (i(t8, n3, r2.slice(e3 + 1)))
+          for (let t of o.next)
+            if (i(t, n, r.slice(e + 1)))
               return true;
           return s;
         }
         a = o.next;
       } else
         break;
-    return o.hasNext && n3.push(a), s;
+    return o.hasNext && n.push(a), s;
   }
-  function a(e3) {
-    return typeof e3 == `string` || typeof e3 == `object` && !!e3 && Symbol.iterator in e3;
+  function a(e) {
+    return typeof e == `string` || typeof e == `object` && !!e && Symbol.iterator in e;
   }
 
   // node_modules/remeda/dist/purryOrderRules-ufWoj2V5.js
-  var e3 = { asc: (e4, t6) => e4 > t6, desc: (e4, t6) => e4 < t6 };
-  function t6(e4, t7) {
-    let [n3, ...a2] = t7;
-    if (!i2(n3))
-      return e4(n3, r2(...a2));
-    let o = r2(n3, ...a2);
-    return (t8) => e4(t8, o);
+  var e3 = { asc: (e, t) => e > t, desc: (e, t) => e < t };
+  function t6(e, t) {
+    let [n, ...a] = t;
+    if (!i2(n))
+      return e(n, r2(...a));
+    let o = r2(n, ...a);
+    return (t) => e(t, o);
   }
-  function r2(t7, n3, ...i2) {
-    let a2 = typeof t7 == `function` ? t7 : t7[0], o = typeof t7 == `function` ? `asc` : t7[1], s = e3[o], c = n3 === undefined ? undefined : r2(n3, ...i2);
-    return (e4, t8) => {
-      let n4 = a2(e4), r3 = a2(t8);
-      return s(n4, r3) ? 1 : s(r3, n4) ? -1 : c?.(e4, t8) ?? 0;
+  function r2(t, n, ...i) {
+    let a = typeof t == `function` ? t : t[0], o = typeof t == `function` ? `asc` : t[1], s = e3[o], c = n === undefined ? undefined : r2(n, ...i);
+    return (e, t) => {
+      let n = a(e), r = a(t);
+      return s(n, r) ? 1 : s(r, n) ? -1 : c?.(e, t) ?? 0;
     };
   }
-  function i2(t7) {
-    if (a2(t7))
+  function i2(t) {
+    if (a2(t))
       return true;
-    if (typeof t7 != `object` || !Array.isArray(t7))
+    if (typeof t != `object` || !Array.isArray(t))
       return false;
-    let [n3, r3, ...i3] = t7;
-    return a2(n3) && typeof r3 == `string` && Object.hasOwn(e3, r3) && i3.length === 0;
+    let [n, r, ...i] = t;
+    return a2(n) && typeof r == `string` && Object.hasOwn(e3, r) && i.length === 0;
   }
-  var a2 = (e4) => typeof e4 == `function` && e4.length === 1;
+  var a2 = (e) => typeof e == `function` && e.length === 1;
 
   // node_modules/remeda/dist/filter.js
-  function n3(...t7) {
-    return t(r3, t7, i3);
+  function n3(...t2) {
+    return t(r3, t2, i3);
   }
-  var r3 = (e4, t7) => e4.filter(t7);
-  var i3 = (e4) => (n4, r4, i4) => e4(n4, r4, i4) ? { done: false, hasNext: true, next: n4 } : t4;
+  var r3 = (e, t) => e.filter(t);
+  var i3 = (e) => (n, r, i) => e(n, r, i) ? { done: false, hasNext: true, next: n } : t4;
 
   // node_modules/remeda/dist/last.js
-  function t7(...t8) {
-    return t(n4, t8);
+  function t7(...t2) {
+    return t(n4, t2);
   }
-  var n4 = (e4) => e4.at(-1);
+  var n4 = (e) => e.at(-1);
 
   // node_modules/remeda/dist/range.js
-  function t8(...t9) {
-    return t(n5, t9);
+  function t8(...t2) {
+    return t(n5, t2);
   }
-  function n5(e4, t9) {
-    let n6 = typeof t9 == `object` ? t9.step : 1;
-    if (n6 === 0)
+  function n5(e, t) {
+    let n = typeof t == `object` ? t.step : 1;
+    if (n === 0)
       throw RangeError(`range: step cannot be zero (0)!`);
-    let i4 = r4(((typeof t9 == `object` ? t9.end : t9) - e4) / n6);
-    return i4 <= 0 ? [] : Array.from({ length: i4 }, (t10, r4) => r4 === 0 ? e4 : e4 + r4 * n6);
+    let i = r4(((typeof t == `object` ? t.end : t) - e) / n);
+    return i <= 0 ? [] : Array.from({ length: i }, (t, r) => r === 0 ? e : e + r * n);
   }
-  function r4(e4) {
-    if (e4 === 0)
+  function r4(e) {
+    if (e === 0)
       return 0;
-    let t9 = Math.round(e4);
-    return Math.abs(e4 - t9) / Math.abs(e4) < 0.000000000001 ? t9 : Math.ceil(e4);
+    let t = Math.round(e);
+    return Math.abs(e - t) / Math.abs(e) < 0.000000000001 ? t : Math.ceil(e);
   }
 
   // node_modules/remeda/dist/round.js
-  function n6(...n7) {
-    return t(e2(Math.round), n7);
+  function n6(...n) {
+    return t(e2(Math.round), n);
   }
 
   // node_modules/remeda/dist/sortBy.js
-  function t9(...t10) {
-    return t6(n7, t10);
+  function t9(...t) {
+    return t6(n7, t);
   }
-  var n7 = (e4, t10) => [...e4].sort(t10);
+  var n7 = (e, t) => [...e].sort(t);
 
   // src/handlers/protocol.ts
   var method = (schema, run) => ({ schema, run });
@@ -311,14 +311,14 @@
   function serialize(value, depth = 0) {
     if (value === null || value === undefined)
       return value;
-    const t10 = typeof value;
-    if (t10 === "string" || t10 === "boolean" || t10 === "number")
+    const t = typeof value;
+    if (t === "string" || t === "boolean" || t === "number")
       return value;
     if (depth > MAX_DEPTH)
       return Array.isArray(value) ? "[...]" : "{...}";
     if (Array.isArray(value))
       return value.map((v) => serialize(v, depth + 1));
-    if (t10 === "object") {
+    if (t === "object") {
       return Object.fromEntries(Object.keys(value).map((k) => {
         try {
           return [k, serialize(value[k], depth + 1)];
@@ -341,8 +341,8 @@
   function base64ToBytes(b64) {
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
-    for (let i4 = 0;i4 < bin.length; i4++)
-      bytes[i4] = bin.charCodeAt(i4);
+    for (let i = 0;i < bin.length; i++)
+      bytes[i] = bin.charCodeAt(i);
     return bytes;
   }
   var MIME_BY_FORMAT = {
@@ -530,15 +530,15 @@
   function renderMap(boxes, grid) {
     const cells = t8(0, grid.rows).map(() => new Array(grid.cols).fill("."));
     const owner = t8(0, grid.rows).map(() => new Array(grid.cols).fill(null));
-    boxes.forEach((b, i4) => {
+    boxes.forEach((b, i) => {
       const c0 = Math.max(0, Math.floor(b.x / grid.cell));
       const c1 = Math.min(grid.cols - 1, Math.ceil((b.x + b.w) / grid.cell) - 1);
       const r0 = Math.max(0, Math.floor(b.y / grid.cell));
       const r1 = Math.min(grid.rows - 1, Math.ceil((b.y + b.h) / grid.cell) - 1);
-      for (let r5 = r0;r5 <= r1; r5++) {
+      for (let r = r0;r <= r1; r++) {
         for (let c = c0;c <= c1; c++) {
-          cells[r5][c] = owner[r5][c] === null ? b.kind : "#";
-          owner[r5][c] = i4;
+          cells[r][c] = owner[r][c] === null ? b.kind : "#";
+          owner[r][c] = i;
         }
       }
     });
@@ -546,16 +546,16 @@
     for (let c = 0;c < grid.cols; c += 5)
       ruler += String(c * grid.cell).padEnd(5);
     const lines = [ruler.trimEnd()];
-    t8(0, grid.rows).forEach((r5) => {
-      const label = r5 % 5 === 0 ? String(r5 * grid.cell).padStart(4) + " " : "     ";
-      lines.push(label + cells[r5].join(""));
+    t8(0, grid.rows).forEach((r) => {
+      const label = r % 5 === 0 ? String(r * grid.cell).padStart(4) + " " : "     ";
+      lines.push(label + cells[r].join(""));
     });
     return lines.join(`
 `);
   }
   function cluster(values, tol) {
     const groups = [];
-    for (const v of t9(values, [(v2) => v2, "asc"])) {
+    for (const v of t9(values, [(v) => v, "asc"])) {
       const last = t7(groups);
       if (last && v - last.at <= tol) {
         last.count++;
@@ -568,16 +568,16 @@
   function findIssues(boxes, origin, columns, rightEdges, tol) {
     const overflow = boxes.filter((b) => b.x < -0.5 || b.y < -0.5 || b.x + b.w > origin.width + 0.5 || b.y + b.h > origin.height + 0.5).map((b) => ({ id: b.id, name: b.name, right: n6(b.x + b.w, 1), bottom: n6(b.y + b.h, 1) }));
     const overlaps = [];
-    for (let i4 = 0;i4 < boxes.length && overlaps.length < MAX_OVERLAPS; i4++) {
-      for (let j = i4 + 1;j < boxes.length && overlaps.length < MAX_OVERLAPS; j++) {
-        const a3 = boxes[i4];
+    for (let i = 0;i < boxes.length && overlaps.length < MAX_OVERLAPS; i++) {
+      for (let j = i + 1;j < boxes.length && overlaps.length < MAX_OVERLAPS; j++) {
+        const a = boxes[i];
         const b = boxes[j];
-        const ix = Math.min(a3.x + a3.w, b.x + b.w) - Math.max(a3.x, b.x);
-        const iy = Math.min(a3.y + a3.h, b.y + b.h) - Math.max(a3.y, b.y);
+        const ix = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const iy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
         if (ix <= 0.5 || iy <= 0.5)
           continue;
-        const contained = ix >= a3.w - 0.5 && iy >= a3.h - 0.5 || ix >= b.w - 0.5 && iy >= b.h - 0.5;
-        overlaps.push({ a: `${a3.id} ${a3.name}`, b: `${b.id} ${b.name}`, contained });
+        const contained = ix >= a.w - 0.5 && iy >= a.h - 0.5 || ix >= b.w - 0.5 && iy >= b.h - 0.5;
+        overlaps.push({ a: `${a.id} ${a.name}`, b: `${b.id} ${b.name}`, contained });
       }
     }
     const nearMiss = boxes.flatMap((b) => {
@@ -613,27 +613,27 @@
     canvas.y = node.y;
     canvas.fills = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
     const label = (text, x, y, color, size = 6) => {
-      const t10 = figma.createText();
-      t10.fontName = { family: "Inter", style: "Regular" };
-      t10.fontSize = size;
-      t10.characters = text;
-      t10.fills = [{ type: "SOLID", color }];
-      t10.x = x;
-      t10.y = y;
-      canvas.appendChild(t10);
+      const t = figma.createText();
+      t.fontName = { family: "Inter", style: "Regular" };
+      t.fontSize = size;
+      t.characters = text;
+      t.fills = [{ type: "SOLID", color }];
+      t.x = x;
+      t.y = y;
+      canvas.appendChild(t);
     };
     const stroke = (x, y, w, h, color, weight, dash = []) => {
-      const r5 = figma.createRectangle();
-      r5.resize(Math.max(w, 0.01), Math.max(h, 0.01));
-      r5.x = x;
-      r5.y = y;
-      r5.fills = [];
-      r5.strokes = [{ type: "SOLID", color }];
-      r5.strokeWeight = weight;
-      r5.strokeAlign = "INSIDE";
-      r5.dashPattern = dash;
-      canvas.appendChild(r5);
-      return r5;
+      const r = figma.createRectangle();
+      r.resize(Math.max(w, 0.01), Math.max(h, 0.01));
+      r.x = x;
+      r.y = y;
+      r.fills = [];
+      r.strokes = [{ type: "SOLID", color }];
+      r.strokeWeight = weight;
+      r.strokeAlign = "INSIDE";
+      r.dashPattern = dash;
+      canvas.appendChild(r);
+      return r;
     };
     const guide = (x, color) => {
       const l = figma.createLine();
@@ -657,13 +657,13 @@
     } catch (err) {
       note = `no screenshot underlay: ${err instanceof Error ? err.message : String(err)}`;
     }
-    columns.forEach((c, i4) => {
+    columns.forEach((c, i) => {
       guide(c.at, KIND_COLORS.T);
-      label(`x ${c.at} (${c.count})`, c.at + 2, 1 + i4 % 3 * 7, KIND_COLORS.T);
+      label(`x ${c.at} (${c.count})`, c.at + 2, 1 + i % 3 * 7, KIND_COLORS.T);
     });
-    rightEdges.forEach((c, i4) => {
+    rightEdges.forEach((c, i) => {
       guide(c.at, GREEN);
-      label(`${c.at} (${c.count})`, c.at - 30, height - 8 - i4 % 3 * 7, GREEN);
+      label(`${c.at} (${c.count})`, c.at - 30, height - 8 - i % 3 * 7, GREEN);
     });
     const overflowIds = new Set(issues.overflow.map((o) => o.id));
     for (const b of boxes) {
@@ -674,14 +674,14 @@
     }
     const byId = new Map(boxes.map((b) => [b.id, b]));
     for (const o of issues.overlaps) {
-      const a3 = byId.get(o.a.split(" ")[0]);
+      const a = byId.get(o.a.split(" ")[0]);
       const b = byId.get(o.b.split(" ")[0]);
-      if (!a3 || !b)
+      if (!a || !b)
         continue;
-      const x = Math.max(a3.x, b.x);
-      const y = Math.max(a3.y, b.y);
-      const r5 = stroke(x, y, Math.min(a3.x + a3.w, b.x + b.w) - x, Math.min(a3.y + a3.h, b.y + b.h) - y, RED, 1);
-      r5.fills = [{ type: "SOLID", color: RED, opacity: 0.15 }];
+      const x = Math.max(a.x, b.x);
+      const y = Math.max(a.y, b.y);
+      const r = stroke(x, y, Math.min(a.x + a.w, b.x + b.w) - x, Math.min(a.y + a.h, b.y + b.h) - y, RED, 1);
+      r.fills = [{ type: "SOLID", color: RED, opacity: 0.15 }];
     }
     for (const m of issues.nearMiss) {
       const b = byId.get(m.id);
@@ -700,6 +700,14 @@
   }
 
   // src/handlers/nodes.ts
+  var loadedFonts = new Set;
+  async function loadFontCached(font) {
+    const key = `${font.family}::${font.style}`;
+    if (loadedFonts.has(key))
+      return;
+    await figma.loadFontAsync(font);
+    loadedFonts.add(key);
+  }
   var parentOf = async (parentId) => {
     if (!parentId)
       return figma.currentPage;
@@ -764,10 +772,11 @@
     y: z.number().optional()
   }), async (p) => {
     const parent = await parentOf(p.parentId);
+    const font = p.fontName ?? { family: "Inter", style: "Regular" };
+    await loadFontCached(font);
     const text = figma.createText();
     text.name = p.name ?? "Text";
-    if (p.fontName)
-      text.fontName = p.fontName;
+    text.fontName = font;
     text.characters = p.characters;
     if (p.fontSize !== undefined)
       text.fontSize = p.fontSize;
@@ -842,25 +851,25 @@
     xy(pos, instance);
     return { id: instance.id, name: instance.name, componentKey };
   });
-  function serializeSelectedNode(n8) {
+  function serializeSelectedNode(n) {
     const base = {
-      id: n8.id,
-      name: n8.name,
-      type: n8.type,
-      visible: n8.visible,
-      locked: n8.locked,
-      x: Math.round(n8.x),
-      y: Math.round(n8.y),
-      width: Math.round(n8.width),
-      height: Math.round(n8.height),
-      rotation: Math.round(n8.rotation || 0)
+      id: n.id,
+      name: n.name,
+      type: n.type,
+      visible: n.visible,
+      locked: n.locked,
+      x: Math.round(n.x),
+      y: Math.round(n.y),
+      width: Math.round(n.width),
+      height: Math.round(n.height),
+      rotation: Math.round(n.rotation || 0)
     };
-    if (n8.parent) {
-      base.parentId = n8.parent.id;
-      base.parentName = n8.parent.name;
-      base.parentType = n8.parent.type;
+    if (n.parent) {
+      base.parentId = n.parent.id;
+      base.parentName = n.parent.name;
+      base.parentType = n.parent.type;
     }
-    let curr = n8;
+    let curr = n;
     const ancestors = [];
     while (curr && curr.parent && curr.parent.type !== "DOCUMENT") {
       ancestors.unshift({ id: curr.parent.id, name: curr.parent.name, type: curr.parent.type });
@@ -870,44 +879,44 @@
       }
       curr = curr.parent;
     }
-    base.ancestorPath = ancestors.map((a3) => a3.name).join(" > ");
-    if (n8.type === "TEXT") {
-      base.characters = n8.characters;
-      base.fontSize = typeof n8.fontSize === "number" ? n8.fontSize : "mixed";
-      base.fontName = n8.fontName;
-      base.textAlignHorizontal = n8.textAlignHorizontal;
-      base.textAlignVertical = n8.textAlignVertical;
-      base.textAutoResize = n8.textAutoResize;
+    base.ancestorPath = ancestors.map((a) => a.name).join(" > ");
+    if (n.type === "TEXT") {
+      base.characters = n.characters;
+      base.fontSize = typeof n.fontSize === "number" ? n.fontSize : "mixed";
+      base.fontName = n.fontName;
+      base.textAlignHorizontal = n.textAlignHorizontal;
+      base.textAlignVertical = n.textAlignVertical;
+      base.textAutoResize = n.textAutoResize;
     }
-    if ("layoutMode" in n8) {
-      base.layoutMode = n8.layoutMode;
-      base.primaryAxisAlignItems = n8.primaryAxisAlignItems;
-      base.counterAxisAlignItems = n8.counterAxisAlignItems;
-      base.itemSpacing = n8.itemSpacing;
-      base.paddingLeft = n8.paddingLeft;
-      base.paddingRight = n8.paddingRight;
-      base.paddingTop = n8.paddingTop;
-      base.paddingBottom = n8.paddingBottom;
+    if ("layoutMode" in n) {
+      base.layoutMode = n.layoutMode;
+      base.primaryAxisAlignItems = n.primaryAxisAlignItems;
+      base.counterAxisAlignItems = n.counterAxisAlignItems;
+      base.itemSpacing = n.itemSpacing;
+      base.paddingLeft = n.paddingLeft;
+      base.paddingRight = n.paddingRight;
+      base.paddingTop = n.paddingTop;
+      base.paddingBottom = n.paddingBottom;
     }
-    if ("cornerRadius" in n8 && typeof n8.cornerRadius === "number") {
-      base.cornerRadius = n8.cornerRadius;
+    if ("cornerRadius" in n && typeof n.cornerRadius === "number") {
+      base.cornerRadius = n.cornerRadius;
     }
-    if ("fills" in n8 && Array.isArray(n8.fills)) {
-      base.fills = n8.fills;
+    if ("fills" in n && Array.isArray(n.fills)) {
+      base.fills = n.fills;
     }
-    if ("strokes" in n8 && Array.isArray(n8.strokes)) {
-      base.strokes = n8.strokes;
-      base.strokeWeight = n8.strokeWeight;
+    if ("strokes" in n && Array.isArray(n.strokes)) {
+      base.strokes = n.strokes;
+      base.strokeWeight = n.strokeWeight;
     }
-    if ("effects" in n8 && Array.isArray(n8.effects)) {
-      base.effects = n8.effects;
+    if ("effects" in n && Array.isArray(n.effects)) {
+      base.effects = n.effects;
     }
-    if ("opacity" in n8 && typeof n8.opacity === "number") {
-      base.opacity = n8.opacity;
+    if ("opacity" in n && typeof n.opacity === "number") {
+      base.opacity = n.opacity;
     }
-    if ("children" in n8 && Array.isArray(n8.children)) {
-      base.childrenCount = n8.children.length;
-      base.children = n8.children.map((c) => ({
+    if ("children" in n && Array.isArray(n.children)) {
+      base.childrenCount = n.children.length;
+      base.children = n.children.map((c) => ({
         id: c.id,
         name: c.name,
         type: c.type,
@@ -925,7 +934,7 @@
     return {
       count: selection.length,
       page: figma.currentPage.name,
-      nodes: selection.map((n8) => serializeSelectedNode(n8))
+      nodes: selection.map((n) => serializeSelectedNode(n))
     };
   });
   var setSelection = method(z.object({ nodeIds: z.array(z.string()) }), async ({ nodeIds }) => {
@@ -935,7 +944,7 @@
     figma.currentPage.selection = nodes;
     if (nodes.length > 0)
       figma.viewport.scrollAndZoomIntoView(nodes);
-    return { selected: nodes.map((n8) => n8.id) };
+    return { selected: nodes.map((n) => n.id) };
   });
   var screenshot = method(z.object({
     nodeId: z.string().optional(),
@@ -976,12 +985,135 @@
     file: figma.root.name,
     page: figma.currentPage.name
   }));
+  var hexToRgb = (h) => {
+    const c = h.replace("#", "");
+    return {
+      r: parseInt(c.slice(0, 2), 16) / 255,
+      g: parseInt(c.slice(2, 4), 16) / 255,
+      b: parseInt(c.slice(4, 6), 16) / 255
+    };
+  };
+  var BRIDGE_HELPERS = {
+    hex: hexToRgb,
+    font: (family, style = "Regular") => loadFontCached({ family, style }),
+    solid: (h, opacity) => [
+      { type: "SOLID", color: hexToRgb(h), ...opacity !== undefined ? { opacity } : {} }
+    ],
+    shadow: (dx = 0, dy = 4, blur = 12, color = "#000000", alpha = 0.15) => [
+      {
+        type: "DROP_SHADOW",
+        color: { ...hexToRgb(color), a: alpha },
+        offset: { x: dx, y: dy },
+        radius: blur,
+        spread: 0,
+        visible: true,
+        blendMode: "NORMAL"
+      }
+    ],
+    frame: (parent, o = {}) => {
+      const f = figma.createFrame();
+      if (o.name)
+        f.name = o.name;
+      if (o.w !== undefined || o.h !== undefined)
+        f.resize(o.w ?? 100, o.h ?? 100);
+      if (o.x !== undefined)
+        f.x = o.x;
+      if (o.y !== undefined)
+        f.y = o.y;
+      if (o.fill)
+        f.fills = BRIDGE_HELPERS.solid(o.fill);
+      if (o.radius !== undefined)
+        f.cornerRadius = o.radius;
+      if (o.stroke) {
+        f.strokes = BRIDGE_HELPERS.solid(o.stroke);
+        f.strokeWeight = o.strokeWeight ?? 1;
+      }
+      if (o.layout && o.layout !== "NONE") {
+        f.layoutMode = o.layout;
+        if (o.gap !== undefined)
+          f.itemSpacing = o.gap;
+        if (o.pad !== undefined)
+          f.paddingLeft = f.paddingRight = f.paddingTop = f.paddingBottom = o.pad;
+        if (o.px !== undefined)
+          f.paddingLeft = f.paddingRight = o.px;
+        if (o.py !== undefined)
+          f.paddingTop = f.paddingBottom = o.py;
+      }
+      if (o.clip !== undefined)
+        f.clipsContent = o.clip;
+      if (o.shadow)
+        f.effects = o.shadow;
+      (parent ?? figma.currentPage).appendChild(f);
+      return f;
+    },
+    text: async (parent, str, o = {}) => {
+      const fn = { family: o.family ?? "Inter", style: o.style ?? "Regular" };
+      await loadFontCached(fn);
+      const t = figma.createText();
+      t.fontName = fn;
+      t.characters = str;
+      if (o.name)
+        t.name = o.name;
+      if (o.size !== undefined)
+        t.fontSize = o.size;
+      if (o.fill)
+        t.fills = BRIDGE_HELPERS.solid(o.fill);
+      if (o.align)
+        t.textAlignHorizontal = o.align;
+      if (o.w !== undefined) {
+        t.textAutoResize = "HEIGHT";
+        t.resize(o.w, t.height);
+      }
+      if (o.x !== undefined)
+        t.x = o.x;
+      if (o.y !== undefined)
+        t.y = o.y;
+      (parent ?? figma.currentPage).appendChild(t);
+      return t;
+    },
+    rect: (parent, o = {}) => {
+      const r = figma.createRectangle();
+      if (o.name)
+        r.name = o.name;
+      r.resize(o.w ?? 100, o.h ?? 100);
+      if (o.x !== undefined)
+        r.x = o.x;
+      if (o.y !== undefined)
+        r.y = o.y;
+      if (o.fill)
+        r.fills = BRIDGE_HELPERS.solid(o.fill);
+      if (o.radius !== undefined)
+        r.cornerRadius = o.radius;
+      if (o.stroke) {
+        r.strokes = BRIDGE_HELPERS.solid(o.stroke);
+        r.strokeWeight = o.strokeWeight ?? 1;
+      }
+      if (o.shadow)
+        r.effects = o.shadow;
+      (parent ?? figma.currentPage).appendChild(r);
+      return r;
+    },
+    overlaps: (root) => {
+      const boxes = root.children.filter((c) => ("absoluteBoundingBox" in c) && c.visible && c.absoluteBoundingBox).map((c) => ({ id: c.id, name: c.name, b: c.absoluteBoundingBox }));
+      const hits = [];
+      for (let i = 0;i < boxes.length; i++) {
+        for (let j = i + 1;j < boxes.length; j++) {
+          const A = boxes[i].b;
+          const B = boxes[j].b;
+          if (A.x < B.x + B.width && A.x + A.width > B.x && A.y < B.y + B.height && A.y + A.height > B.y) {
+            hits.push({ a: `${boxes[i].name}(${boxes[i].id})`, b: `${boxes[j].name}(${boxes[j].id})` });
+          }
+        }
+      }
+      return hits;
+    }
+  };
   var execute = method(z.object({ code: z.string() }), async ({ code }) => {
-    const fn = new Function("figma", `"use strict";
+    const fn = new Function("figma", "$", `"use strict";
 return (async () => {
 ${code}
 })();`);
-    return { value: serialize(await fn(figma)) };
+    return { value: serialize(await fn(figma, BRIDGE_HELPERS)) };
   });
 
   // src/handlers/index.ts
@@ -1018,7 +1150,7 @@ ${code}
     }
     const parsed = def.schema.safeParse(msg.params ?? {});
     if (!parsed.success) {
-      const issue = parsed.error.issues.map((i4) => `${i4.path}: ${i4.message}`).join("; ");
+      const issue = parsed.error.issues.map((i) => `${i.path}: ${i.message}`).join("; ");
       reply(id, false, null, `bad params for ${msg.method}: ${issue}`);
       return;
     }
@@ -1037,17 +1169,17 @@ ${code}
       type: "event",
       name: "selectionchange",
       count: selection.length,
-      nodes: selection.map((n8) => ({
-        id: n8.id,
-        name: n8.name,
-        type: n8.type,
-        x: Math.round(n8.x),
-        y: Math.round(n8.y),
-        width: Math.round(n8.width),
-        height: Math.round(n8.height),
-        parentId: n8.parent ? n8.parent.id : null,
-        parentName: n8.parent ? n8.parent.name : null,
-        characters: n8.type === "TEXT" ? n8.characters : undefined
+      nodes: selection.map((n) => ({
+        id: n.id,
+        name: n.name,
+        type: n.type,
+        x: Math.round(n.x),
+        y: Math.round(n.y),
+        width: Math.round(n.width),
+        height: Math.round(n.height),
+        parentId: n.parent ? n.parent.id : null,
+        parentName: n.parent ? n.parent.name : null,
+        characters: n.type === "TEXT" ? n.characters : undefined
       }))
     });
   });

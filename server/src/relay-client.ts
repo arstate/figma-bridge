@@ -29,7 +29,7 @@ export function selectionCache() {
 function spawnRelay() {
   const script = fileURLToPath(new URL("../relay.ts", import.meta.url));
   try {
-    const proc = Bun.spawn(["bun", script], {
+    const proc = Bun.spawn([process.execPath, script], {
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
