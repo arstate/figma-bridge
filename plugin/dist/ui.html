@@ -20,6 +20,23 @@
   var REPLACED_CODE = 4001;
   var ws = null;
   var backoff = 500;
+  var heartbeatTimer = null;
+  function stopHeartbeat() {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  }
+  function startHeartbeat() {
+    stopHeartbeat();
+    heartbeatTimer = setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: "ping" }));
+        } catch {}
+      }
+    }, 25000);
+  }
   var lastStatus = "";
   function setStatus(text, error = false) {
     const dot = document.getElementById("dot");
@@ -61,6 +78,7 @@
       const dot = document.getElementById("dot");
       if (dot)
         dot.className = "ok";
+      startHeartbeat();
     };
     ws.onmessage = (event) => {
       let msg;
@@ -83,6 +101,7 @@
       }, "*");
     };
     ws.onclose = (event) => {
+      stopHeartbeat();
       ws = null;
       if (event.code === REPLACED_CODE) {
         setStatus("figma-bridge moved to another Figma window");

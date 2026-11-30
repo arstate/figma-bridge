@@ -57,7 +57,7 @@ Bun.serve({
   },
   websocket: {
     idleTimeout: 120,
-    maxPayloadLength: 16 * 1024 * 1024,
+    maxPayloadLength: 64 * 1024 * 1024,
     open(ws: any) {
       const role = ws.data.role;
       console.log(`[relay] ${role} connected`);
@@ -83,6 +83,10 @@ Bun.serve({
       }
 
       if (role === "plugin") {
+        if (msg.type === "ping") {
+          send(ws, { type: "pong" });
+          return;
+        }
         // Unsolicited push from the plugin: {type:"event", name, nodes}
         if (msg.type === "event") {
           if (msg.name === "selectionchange") {

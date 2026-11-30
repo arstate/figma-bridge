@@ -189,7 +189,7 @@ function serializeSelectedNode(n: SceneNode): Record<string, unknown> {
     y: Math.round(n.y),
     width: Math.round(n.width),
     height: Math.round(n.height),
-    rotation: Math.round(n.rotation || 0),
+    rotation: "rotation" in n ? Math.round(n.rotation || 0) : 0,
   };
 
   if (n.parent) {
@@ -293,17 +293,48 @@ export const screenshot = method(
     scale: z.number().positive().default(1),
   }),
   async ({ nodeId, viewport, format, scale }) => {
+    const MAX_DIM = 2048;
+    const MAX_PNG_BYTES = 3_500_000;
     let node: PageNode | SceneNode = figma.currentPage;
-    let note: string | null = null;
+    const notes: string[] = [];
+    let constraint: ExportSettingsImage["constraint"];
+
     if (nodeId) {
       node = await requireNode<SceneNode>(nodeId);
-    } else if (viewport) {
-      if (figma.currentPage.children.filter((c) => c.visible).length === 0) throw new Error("page is empty");
-      note = "viewport export approximated by rendering all top-level nodes";
+      if ("width" in node && "height" in node && node.width > 0 && node.height > 0) {
+        const maxSide = Math.max(node.width, node.height);
+        if (maxSide * scale > MAX_DIM) {
+          const clamped = Math.max(0.05, MAX_DIM / maxSide);
+          notes.push(`auto-scaled from ${scale} to ${clamped.toFixed(2)} (max ${MAX_DIM}px)`);
+          constraint = { type: "SCALE", value: clamped };
+        } else {
+          constraint = { type: "SCALE", value: scale };
+        }
+      } else {
+        constraint = { type: "SCALE", value: scale };
+      }
+    } else {
+      if (viewport && figma.currentPage.children.filter((c) => c.visible).length === 0) {
+        throw new Error("page is empty");
+      }
+      if (viewport) notes.push("viewport export approximated by rendering all top-level nodes");
+      notes.push("page export clamped to width 1600px");
+      constraint = { type: "WIDTH", value: 1600 };
     }
-    const figFormat = format.toUpperCase() as "PNG" | "JPG";
-    const bytes = await node.exportAsync({ format: figFormat, constraint: { type: "SCALE", value: scale } });
-    return { data: bytesToBase64(bytes), mimeType: MIME_BY_FORMAT[figFormat], note };
+
+    let figFormat = format.toUpperCase() as "PNG" | "JPG";
+    let bytes = await node.exportAsync({ format: figFormat, constraint });
+    if (figFormat === "PNG" && bytes.length > MAX_PNG_BYTES) {
+      figFormat = "JPG";
+      bytes = await node.exportAsync({ format: "JPG", constraint });
+      notes.push("auto-switched to JPG due to large PNG payload");
+    }
+
+    return {
+      data: bytesToBase64(bytes),
+      mimeType: MIME_BY_FORMAT[figFormat],
+      note: notes.length > 0 ? notes.join("; ") : null,
+    };
   },
 );
 

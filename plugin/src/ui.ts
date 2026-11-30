@@ -12,6 +12,25 @@ const REPLACED_CODE = 4001;
 
 let ws: WebSocket | null = null;
 let backoff = 500;
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopHeartbeat() {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
+
+function startHeartbeat() {
+  stopHeartbeat();
+  heartbeatTimer = setInterval(() => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: "ping" }));
+      } catch {}
+    }
+  }, 25_000);
+}
 
 let lastStatus = "";
 
@@ -52,6 +71,7 @@ function connect() {
     setStatus("figma-bridge connected");
     const dot = document.getElementById("dot");
     if (dot) dot.className = "ok";
+    startHeartbeat();
   };
 
   ws.onmessage = (event) => {
@@ -78,6 +98,7 @@ function connect() {
   };
 
   ws.onclose = (event) => {
+    stopHeartbeat();
     ws = null;
     if (event.code === REPLACED_CODE) {
       setStatus("figma-bridge moved to another Figma window");
