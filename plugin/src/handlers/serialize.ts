@@ -38,6 +38,9 @@ export function bytesToBase64(buffer: ArrayBuffer | Uint8Array): string {
 }
 
 export function base64ToBytes(b64: string): Uint8Array {
+  if (typeof (figma as any).base64Decode === "function") {
+    return (figma as any).base64Decode(b64);
+  }
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);

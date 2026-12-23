@@ -37,10 +37,14 @@ function rejectAllPending(err: Error) {
   pending.clear();
 }
 
-function send(ws: any, msg: unknown) {
+function send(ws: any, msg: unknown): boolean {
   try {
     ws.send(JSON.stringify(msg));
-  } catch {}
+    return true;
+  } catch (err) {
+    console.log(`[relay] send failed: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
 }
 
 Bun.serve({
@@ -57,6 +61,7 @@ Bun.serve({
   },
   websocket: {
     idleTimeout: 120,
+    sendPings: true,
     maxPayloadLength: 64 * 1024 * 1024,
     open(ws: any) {
       const role = ws.data.role;
@@ -117,6 +122,14 @@ Bun.serve({
         return;
       }
       const id = nextCallId++;
+      if (!send(pluginSocket, { id, method: msg.method, params: msg.params })) {
+        send(ws, {
+          cid: msg.cid,
+          ok: false,
+          error: "Failed to forward call to Figma plugin. Re-run the plugin and retry.",
+        });
+        return;
+      }
       const timer = setTimeout(() => {
         pending.delete(id);
         send(ws, { cid: msg.cid, ok: false, error: `Figma call ${msg.method} timed out after 120s` });
@@ -126,15 +139,14 @@ Bun.serve({
         reject: (err) => send(ws, { cid: msg.cid, ok: false, error: err.message }),
         timer,
       });
-      send(pluginSocket, { id, method: msg.method, params: msg.params });
     },
-    close(ws: any) {
-      console.log(`[relay] ${ws.data.role} disconnected`);
+    close(ws: any, code: number, reason: string) {
+      console.log(`[relay] ${ws.data.role} disconnected (code=${code}, reason=${reason || "-"})`);
       if (ws.data.role === "plugin") {
         if (pluginSocket === ws) {
           pluginSocket = null;
           lastSelection = null;
-          rejectAllPending(new Error("Figma disconnected mid-call. Re-run the plugin and retry."));
+          rejectAllPending(new Error(`Figma disconnected mid-call (code=${code}). Re-run the plugin and retry.`));
         }
       } else {
         for (const c of clients) if (c.ws === ws) clients.delete(c);

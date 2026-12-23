@@ -339,6 +339,9 @@
     return btoa(binary);
   }
   function base64ToBytes(b64) {
+    if (typeof figma.base64Decode === "function") {
+      return figma.base64Decode(b64);
+    }
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
     for (let i4 = 0;i4 < bin.length; i4++)
@@ -1185,31 +1188,44 @@ ${code}
     Promise.resolve(def.run(parsed.data)).then((result) => reply(id, true, result, null)).catch((err) => reply(id, false, null, err instanceof Error ? err.message : String(err)));
   }
   function reply(id, ok, result, error) {
-    figma.ui.postMessage({ source: "figma-bridge", type: "response", id, ok, result, error });
+    try {
+      figma.ui.postMessage({ source: "figma-bridge", type: "response", id, ok, result, error });
+    } catch (err) {
+      figma.ui.postMessage({
+        source: "figma-bridge",
+        type: "response",
+        id,
+        ok: false,
+        result: null,
+        error: `postMessage failed: ${err instanceof Error ? err.message : String(err)}`
+      });
+    }
   }
 
   // src/code.ts
   figma.showUI(__html__, { width: 240, height: 120, themeColors: true });
   figma.on("selectionchange", () => {
-    const selection = figma.currentPage.selection;
-    figma.ui.postMessage({
-      source: "figma-bridge",
-      type: "event",
-      name: "selectionchange",
-      count: selection.length,
-      nodes: selection.map((n8) => ({
-        id: n8.id,
-        name: n8.name,
-        type: n8.type,
-        x: Math.round(n8.x),
-        y: Math.round(n8.y),
-        width: Math.round(n8.width),
-        height: Math.round(n8.height),
-        parentId: n8.parent ? n8.parent.id : null,
-        parentName: n8.parent ? n8.parent.name : null,
-        characters: n8.type === "TEXT" ? n8.characters : undefined
-      }))
-    });
+    try {
+      const selection = figma.currentPage.selection;
+      figma.ui.postMessage({
+        source: "figma-bridge",
+        type: "event",
+        name: "selectionchange",
+        count: selection.length,
+        nodes: selection.map((n8) => ({
+          id: n8.id,
+          name: n8.name,
+          type: n8.type,
+          x: Math.round(n8.x),
+          y: Math.round(n8.y),
+          width: Math.round(n8.width),
+          height: Math.round(n8.height),
+          parentId: n8.parent ? n8.parent.id : null,
+          parentName: n8.parent ? n8.parent.name : null,
+          characters: n8.type === "TEXT" ? n8.characters : undefined
+        }))
+      });
+    } catch {}
   });
   figma.ui.onmessage = (msg) => {
     if (msg?.source !== "figma-bridge")

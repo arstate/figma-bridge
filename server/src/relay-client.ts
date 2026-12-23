@@ -28,11 +28,13 @@ export function selectionCache() {
 
 function spawnRelay() {
   const script = fileURLToPath(new URL("../relay.ts", import.meta.url));
+  const logFile = fileURLToPath(new URL("../../relay.log", import.meta.url));
   try {
+    const out = Bun.file(logFile);
     const proc = Bun.spawn([process.execPath, script], {
       stdin: "ignore",
-      stdout: "ignore",
-      stderr: "ignore",
+      stdout: out,
+      stderr: out,
     });
     proc.unref();
   } catch {}

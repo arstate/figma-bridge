@@ -9,27 +9,52 @@
 const RELAY_URL = "ws://localhost:4395/plugin";
 const MAX_BACKOFF_MS = 10_000;
 const REPLACED_CODE = 4001;
+const HEARTBEAT_MS = 20_000;
+const PONG_TIMEOUT_MS = 10_000;
 
 let ws: WebSocket | null = null;
 let backoff = 500;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let pongTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearReconnect() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
 
 function stopHeartbeat() {
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer);
     heartbeatTimer = null;
   }
+  if (pongTimer) {
+    clearTimeout(pongTimer);
+    pongTimer = null;
+  }
 }
 
 function startHeartbeat() {
   stopHeartbeat();
   heartbeatTimer = setInterval(() => {
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify({ type: "ping" }));
+      if (pongTimer) clearTimeout(pongTimer);
+      pongTimer = setTimeout(() => {
+        console.log("[figma-bridge] relay pong timeout, reconnecting");
+        try {
+          ws?.close();
+        } catch {}
+      }, PONG_TIMEOUT_MS);
+    } catch {
       try {
-        ws.send(JSON.stringify({ type: "ping" }));
+        ws?.close();
       } catch {}
     }
-  }, 25_000);
+  }, HEARTBEAT_MS);
 }
 
 let lastStatus = "";
@@ -54,18 +79,34 @@ function setLast(method: string) {
   el.textContent = `· ${method} ${hh}:${mm}:${ss}`;
 }
 
-function connect() {
-  console.log(`[figma-bridge] dialing ${RELAY_URL}`);
+function sendSafe(payload: unknown) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
   try {
-    ws = new WebSocket(RELAY_URL);
+    ws.send(JSON.stringify(payload));
+    return true;
+  } catch (err) {
+    console.log(`[figma-bridge] ws.send failed: ${err}`);
+    return false;
+  }
+}
+
+function connect() {
+  clearReconnect();
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  console.log(`[figma-bridge] dialing ${RELAY_URL}`);
+  let sock: WebSocket;
+  try {
+    sock = new WebSocket(RELAY_URL);
   } catch (err) {
     console.log(`[figma-bridge] dial failed: ${err}`);
     setStatus("figma-bridge blocked: " + (err instanceof Error ? err.message : String(err)), true);
     scheduleReconnect();
     return;
   }
+  ws = sock;
 
-  ws.onopen = () => {
+  sock.onopen = () => {
+    if (ws !== sock) return;
     backoff = 500;
     console.log("[figma-bridge] relay connected");
     setStatus("figma-bridge connected");
@@ -74,11 +115,19 @@ function connect() {
     startHeartbeat();
   };
 
-  ws.onmessage = (event) => {
-    let msg: { id?: unknown; method?: unknown; params?: unknown };
+  sock.onmessage = (event) => {
+    if (ws !== sock) return;
+    let msg: { type?: unknown; id?: unknown; method?: unknown; params?: unknown };
     try {
       msg = JSON.parse(event.data);
     } catch {
+      return;
+    }
+    if (msg.type === "pong") {
+      if (pongTimer) {
+        clearTimeout(pongTimer);
+        pongTimer = null;
+      }
       return;
     }
     if (typeof msg.id !== "number" || typeof msg.method !== "string") return;
@@ -97,42 +146,47 @@ function connect() {
     );
   };
 
-  ws.onclose = (event) => {
+  sock.onclose = (event) => {
+    if (ws !== sock) return;
     stopHeartbeat();
     ws = null;
     if (event.code === REPLACED_CODE) {
+      clearReconnect();
       setStatus("figma-bridge moved to another Figma window");
       return;
     }
-    console.log("[figma-bridge] relay closed the socket, retrying");
+    console.log(`[figma-bridge] relay closed (${event.code}), retrying`);
     setStatus("figma-bridge relay unreachable, retrying\u2026", true);
     scheduleReconnect();
   };
 
-  ws.onerror = () => {
+  sock.onerror = () => {
+    if (ws !== sock) return;
     try {
-      ws?.close();
+      sock.close();
     } catch {}
   };
 }
 
 function scheduleReconnect() {
+  clearReconnect();
   const wait = backoff;
   backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
-  setTimeout(connect, wait);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+  }, wait);
 }
 
 window.onmessage = (event) => {
   const d = event.data && event.data.pluginMessage;
   if (!d || d.source !== "figma-bridge") return;
   if (d.type === "response") {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ id: d.id, ok: d.ok, result: d.result, error: d.error }));
+    if (!sendSafe({ id: d.id, ok: d.ok, result: d.result, error: d.error })) {
+      setStatus("figma-bridge send failed, retrying\u2026", true);
     }
   } else if (d.type === "event") {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "event", name: d.name, nodes: d.nodes }));
-    }
+    sendSafe({ type: "event", name: d.name, nodes: d.nodes });
   }
 };
 

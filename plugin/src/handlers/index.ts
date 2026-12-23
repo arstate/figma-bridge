@@ -46,5 +46,16 @@ export function dispatch(msg: BridgeRequest): void {
 }
 
 function reply(id: number, ok: boolean, result: unknown, error: string | null) {
-  figma.ui.postMessage({ source: "figma-bridge", type: "response", id, ok, result, error });
+  try {
+    figma.ui.postMessage({ source: "figma-bridge", type: "response", id, ok, result, error });
+  } catch (err) {
+    figma.ui.postMessage({
+      source: "figma-bridge",
+      type: "response",
+      id,
+      ok: false,
+      result: null,
+      error: `postMessage failed: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  }
 }
