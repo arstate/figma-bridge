@@ -42,7 +42,12 @@ export async function handle(raw: unknown) {
   const parsed = RpcRequest.safeParse(raw);
   if (!parsed.success) {
     log.warn({ raw }, "bad request");
-    return errReply(null, -32600, "invalid request");
+    const rawId =
+      raw && typeof raw === "object" && "id" in raw &&
+      (typeof (raw as any).id === "string" || typeof (raw as any).id === "number" || (raw as any).id === null)
+        ? (raw as any).id
+        : null;
+    return errReply(rawId, -32600, "invalid request");
   }
   const { id, method, params } = parsed.data;
 

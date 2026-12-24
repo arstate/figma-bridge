@@ -13,7 +13,10 @@ async function loadFontCached(font: { family: string; style: string }) {
 
 const parentOf = async (parentId?: string) => {
   if (!parentId) return figma.currentPage;
-  return requireNode<SceneNode & { appendChild: (n: BaseNode) => void }>(parentId);
+  const node = await requireNode<SceneNode | PageNode>(parentId);
+  if (node.type === "PAGE" && typeof node.loadAsync === "function") await node.loadAsync();
+  if (!("appendChild" in node)) throw new Error(`node ${parentId} cannot have children`);
+  return node as (SceneNode | PageNode) & { appendChild: (n: BaseNode) => void };
 };
 
 const xy = (params: { x?: number; y?: number }, node: { x: number; y: number }) => {
@@ -50,6 +53,9 @@ export const createFrame = method(
     if (p.cornerRadius !== undefined) frame.cornerRadius = p.cornerRadius;
     if (p.layoutMode && p.layoutMode !== "NONE") {
       frame.layoutMode = p.layoutMode;
+      frame.primaryAxisSizingMode = "FIXED";
+      frame.counterAxisSizingMode = "FIXED";
+      frame.resize(p.width, p.height);
       for (const [key, value] of Object.entries(p) as [string, number | string | undefined][]) {
         if (value === undefined || !["itemSpacing", "paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "primaryAxisAlignItems", "counterAxisAlignItems"].includes(key)) continue;
         (frame as unknown as Record<string, unknown>)[key] = value;
@@ -87,7 +93,7 @@ export const createText = method(
     if (p.fills) text.fills = p.fills;
     if (p.textAlignHorizontal) text.textAlignHorizontal = p.textAlignHorizontal;
     if (p.textAutoResize) text.textAutoResize = p.textAutoResize;
-    if (p.width !== undefined && p.height !== undefined) text.resize(p.width, p.height);
+    if (p.width !== undefined) text.resize(p.width, p.height ?? Math.max(text.height, 0.01));
     xy(p, text);
     parent.appendChild(text);
     return { id: text.id, name: text.name };
@@ -143,28 +149,31 @@ export const setEffects = method(
   z.object({ nodeId: z.string(), effects: z.array(z.any()) }),
   async ({ nodeId, effects }) => {
     const node = await requireNode(nodeId);
+    if (!("effects" in node)) throw new Error(`node ${nodeId} (${node.type}) has no effects`);
     (node as unknown as { effects: Effect[] }).effects = effects;
     return { id: node.id, effects: serialize((node as unknown as { effects: Effect[] }).effects) };
   },
 );
 
-const paint = (prop: "fills" | "strokes") =>
-  method(
-    z.object({
-      nodeId: z.string(),
-      fills: z.array(z.any()).optional(),
-      strokes: z.array(z.any()).optional(),
-    }),
-    async ({ nodeId, fills, strokes }) => {
-      const value = (prop === "fills" ? fills : strokes) ?? [];
-      const node = await requireNode(nodeId);
-      (node as unknown as Record<string, Paint[]>)[prop] = value;
-      return { id: node.id, [prop]: serialize((node as unknown as Record<string, Paint[]>)[prop]) };
-    },
-  );
+export const setFills = method(
+  z.object({ nodeId: z.string(), fills: z.array(z.any()) }),
+  async ({ nodeId, fills }) => {
+    const node = await requireNode(nodeId);
+    if (!("fills" in node)) throw new Error(`node ${nodeId} (${node.type}) has no fills`);
+    (node as unknown as { fills: Paint[] }).fills = fills;
+    return { id: node.id, fills: serialize((node as unknown as { fills: Paint[] }).fills) };
+  },
+);
 
-export const setFills = paint("fills");
-export const setStrokes = paint("strokes");
+export const setStrokes = method(
+  z.object({ nodeId: z.string(), strokes: z.array(z.any()) }),
+  async ({ nodeId, strokes }) => {
+    const node = await requireNode(nodeId);
+    if (!("strokes" in node)) throw new Error(`node ${nodeId} (${node.type}) has no strokes`);
+    (node as unknown as { strokes: Paint[] }).strokes = strokes;
+    return { id: node.id, strokes: serialize((node as unknown as { strokes: Paint[] }).strokes) };
+  },
+);
 
 export const importComponent = method(
   z.object({ componentKey: z.string(), parentId: z.string().optional(), x: z.number().optional(), y: z.number().optional() }),
@@ -213,7 +222,7 @@ function serializeSelectedNode(n: SceneNode): Record<string, unknown> {
   if (n.type === "TEXT") {
     base.characters = n.characters;
     base.fontSize = typeof n.fontSize === "number" ? n.fontSize : "mixed";
-    base.fontName = n.fontName;
+    base.fontName = n.fontName === figma.mixed ? "mixed" : serialize(n.fontName);
     base.textAlignHorizontal = n.textAlignHorizontal;
     base.textAlignVertical = n.textAlignVertical;
     base.textAutoResize = n.textAutoResize;
@@ -235,14 +244,14 @@ function serializeSelectedNode(n: SceneNode): Record<string, unknown> {
   }
 
   if ("fills" in n && Array.isArray(n.fills)) {
-    base.fills = n.fills;
+    base.fills = serialize(n.fills);
   }
   if ("strokes" in n && Array.isArray(n.strokes)) {
-    base.strokes = n.strokes;
-    base.strokeWeight = n.strokeWeight;
+    base.strokes = serialize(n.strokes);
+    base.strokeWeight = n.strokeWeight === figma.mixed ? "mixed" : n.strokeWeight;
   }
   if ("effects" in n && Array.isArray(n.effects)) {
-    base.effects = n.effects;
+    base.effects = serialize(n.effects);
   }
   if ("opacity" in n && typeof n.opacity === "number") {
     base.opacity = n.opacity;
@@ -369,7 +378,9 @@ export const ping = method(z.object({}), () => ({
 }));
 
 const hexToRgb = (h: string) => {
-  const c = h.replace("#", "");
+  const raw = h.trim().replace(/^#/, "").toLowerCase();
+  const c = /^[0-9a-f]{3}$/.test(raw) ? raw[0] + raw[0] + raw[1] + raw[1] + raw[2] + raw[2] : raw;
+  if (!/^[0-9a-f]{6}$/.test(c)) throw new Error(`invalid hex color: ${h}`);
   return {
     r: parseInt(c.slice(0, 2), 16) / 255,
     g: parseInt(c.slice(2, 4), 16) / 255,
@@ -416,6 +427,11 @@ const BRIDGE_HELPERS = {
     }
     if (o.layout && o.layout !== "NONE") {
       f.layoutMode = o.layout;
+      if (o.w !== undefined || o.h !== undefined) {
+        f.primaryAxisSizingMode = "FIXED";
+        f.counterAxisSizingMode = "FIXED";
+        f.resize(o.w ?? 100, o.h ?? 100);
+      }
       if (o.gap !== undefined) f.itemSpacing = o.gap;
       if (o.pad !== undefined) f.paddingLeft = f.paddingRight = f.paddingTop = f.paddingBottom = o.pad;
       if (o.px !== undefined) f.paddingLeft = f.paddingRight = o.px;

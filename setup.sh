@@ -42,25 +42,31 @@ fi
 # 3. Verify Plugin Build
 echo -e "\n${BLUE}[2/4] Verifying Figma plugin build...${NC}"
 cd "$REPO_DIR/plugin"
-if [ ! -f "dist/code.js" ]; then
+if [ ! -f "dist/code.js" ] || [ ! -f "dist/ui.html" ] || [ -n "$(find src -type f -newer dist/code.js 2>/dev/null)" ]; then
     echo "Building plugin bundle..."
-    $BUN_CMD install
+    [ ! -d "node_modules" ] && $BUN_CMD install
     $BUN_CMD run build
 else
-    echo "Pre-built plugin dist/code.js is ready."
+    echo "Pre-built plugin dist/ is up to date."
 fi
 
 # 4. Check or Launch WebSocket Relay Daemon (port 4395)
 echo -e "\n${BLUE}[3/4] Checking WebSocket Relay Daemon (port 4395)...${NC}"
-RELAY_PID=$(lsof -ti :4395 2>/dev/null || ss -tulpn 2>/dev/null | grep ':4395' | awk '{print $NF}' | sed -E 's/.*pid=([0-9]+).*/\1/' || true)
+RELAY_PID=$(lsof -tiTCP:4395 -sTCP:LISTEN 2>/dev/null | head -n1 || ss -tlnp 2>/dev/null | grep ':4395 ' | grep -oE 'pid=[0-9]+' | head -n1 | cut -d= -f2 || true)
 
 if [ -n "$RELAY_PID" ]; then
     echo -e "${GREEN}[✔] Relay daemon is already running (PID: $RELAY_PID) on ws://127.0.0.1:4395${NC}"
 else
     echo "Starting relay daemon in background..."
-    nohup $BUN_CMD "$REPO_DIR/server/relay.ts" > "$REPO_DIR/relay.log" 2>&1 &
+    nohup $BUN_CMD "$REPO_DIR/server/relay.ts" >> "$REPO_DIR/relay.log" 2>&1 &
+    NEW_PID=$!
     sleep 1
-    echo -e "${GREEN}[✔] Relay daemon started on ws://127.0.0.1:4395${NC}"
+    if kill -0 "$NEW_PID" 2>/dev/null; then
+        echo -e "${GREEN}[✔] Relay daemon started (PID: $NEW_PID) on ws://127.0.0.1:4395${NC}"
+    else
+        echo -e "${RED}[ERROR] Relay daemon failed to start. Check $REPO_DIR/relay.log${NC}"
+        exit 1
+    fi
 fi
 
 # 5. Run MCP Server Smoke Test

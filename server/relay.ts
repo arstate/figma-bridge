@@ -14,7 +14,7 @@ const HOST = "127.0.0.1";
 const REPLACED_CODE = 4001;
 
 let pluginSocket: any = null;
-let lastSelection: { nodes: any[]; at: number } | null = null;
+let lastSelection: { nodes: any[]; count?: number; at: number } | null = null;
 
 type Client = { ws: any };
 const clients = new Set<Client>();
@@ -55,6 +55,10 @@ Bun.serve({
     if (url.pathname !== "/plugin" && url.pathname !== "/server") {
       return new Response("figma-bridge relay\n", { status: 200 });
     }
+    const origin = req.headers.get("origin");
+    if (url.pathname === "/server" && origin && /^https?:\/\//i.test(origin)) {
+      return new Response("forbidden origin", { status: 403 });
+    }
     const ok = srv.upgrade(req, { data: { role: url.pathname === "/plugin" ? "plugin" : "server" } });
     if (!ok) return new Response("upgrade failed", { status: 400 });
     return undefined;
@@ -69,6 +73,7 @@ Bun.serve({
       if (role === "plugin") {
         // One plugin at a time: a new one replaces the old.
         if (pluginSocket && pluginSocket !== ws) {
+          rejectAllPending(new Error("Figma plugin replaced by a newer window. Retry."));
           try {
             pluginSocket.close(REPLACED_CODE, "replaced by a newer plugin window");
           } catch {}
@@ -76,6 +81,9 @@ Bun.serve({
         pluginSocket = ws;
       } else {
         clients.add({ ws });
+        if (lastSelection) {
+          send(ws, { event: "selectionchange", nodes: lastSelection.nodes, count: lastSelection.count });
+        }
       }
     },
     async message(ws: any, raw: string | ArrayBuffer) {
@@ -86,6 +94,7 @@ Bun.serve({
       } catch {
         return;
       }
+      if (!msg || typeof msg !== "object") return;
 
       if (role === "plugin") {
         if (msg.type === "ping") {
@@ -95,8 +104,14 @@ Bun.serve({
         // Unsolicited push from the plugin: {type:"event", name, nodes}
         if (msg.type === "event") {
           if (msg.name === "selectionchange") {
-            lastSelection = { nodes: msg.nodes ?? [], at: Date.now() };
-            for (const c of clients) send(c.ws, { event: "selectionchange", nodes: msg.nodes });
+            const nodes = Array.isArray(msg.nodes) ? msg.nodes : [];
+            const count = typeof msg.count === "number" ? msg.count : nodes.length;
+            lastSelection = { nodes, count, at: Date.now() };
+            for (const c of [...clients]) {
+              if (!send(c.ws, { event: "selectionchange", nodes, count })) {
+                clients.delete(c);
+              }
+            }
           }
           return;
         }

@@ -4,8 +4,24 @@
 
 import { z } from "zod";
 import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { callPlugin } from "../relay-client";
 import { defineTool, json, text } from "./registry";
+import { normalizeHex } from "../util";
+
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_SVG_BYTES = 2 * 1024 * 1024;
+
+function isPrivateHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || h === "::1" || h.endsWith(".local")) return true;
+  if (/^127\./.test(h) || /^10\./.test(h) || /^0\./.test(h)) return true;
+  if (/^169\.254\./.test(h) || /^192\.168\./.test(h)) return true;
+  const m = h.match(/^172\.(\d+)\./);
+  if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
+  if (/^(fc|fd|fe80)/i.test(h)) return true;
+  return false;
+}
 
 const paint = z.any().describe("Figma Paint object");
 
@@ -25,8 +41,8 @@ export const createFrame = defineTool({
     name: z.string().optional(),
     x: z.number().optional(),
     y: z.number().optional(),
-    width: z.number().optional(),
-    height: z.number().optional(),
+    width: z.number().min(0.01).optional(),
+    height: z.number().min(0.01).optional(),
     fills: z.array(paint).optional(),
     corner_radius: z.number().optional(),
     layout_mode: z.enum(["NONE", "HORIZONTAL", "VERTICAL"]).optional(),
@@ -35,8 +51,8 @@ export const createFrame = defineTool({
     padding_right: z.number().optional(),
     padding_top: z.number().optional(),
     padding_bottom: z.number().optional(),
-    primary_axis_align_items: z.string().optional(),
-    counter_axis_align_items: z.string().optional(),
+    primary_axis_align_items: z.enum(["MIN", "MAX", "CENTER", "SPACE_BETWEEN"]).optional(),
+    counter_axis_align_items: z.enum(["MIN", "MAX", "CENTER", "BASELINE"]).optional(),
   }),
   run: (args) =>
     callPlugin("create_frame", {
@@ -69,12 +85,12 @@ export const createText = defineTool({
     font_name: z.object({ family: z.string(), style: z.string() }).optional(),
     font_size: z.number().optional(),
     fills: z.array(paint).optional(),
-    text_align_horizontal: z.string().optional(),
-    text_auto_resize: z.string().optional(),
+    text_align_horizontal: z.enum(["LEFT", "CENTER", "RIGHT", "JUSTIFIED"]).optional(),
+    text_auto_resize: z.enum(["NONE", "WIDTH_AND_HEIGHT", "HEIGHT", "TRUNCATE"]).optional(),
     x: z.number().optional(),
     y: z.number().optional(),
-    width: z.number().optional(),
-    height: z.number().optional(),
+    width: z.number().min(0.01).optional(),
+    height: z.number().min(0.01).optional(),
   }),
   run: (args) =>
     callPlugin("create_text", {
@@ -194,12 +210,33 @@ export const setImageFill = defineTool({
   run: async (args) => {
     let base64 = args.image_base64;
     if (!base64 && args.image_url) {
-      const res = await fetch(args.image_url);
+      let u: URL;
+      try {
+        u = new URL(args.image_url);
+      } catch {
+        throw new Error(`invalid image_url: ${args.image_url}`);
+      }
+      if (u.protocol !== "https:" && u.protocol !== "http:") {
+        throw new Error(`unsupported URL protocol: ${u.protocol}`);
+      }
+      if (isPrivateHost(u.hostname)) {
+        throw new Error(`blocked private/local host: ${u.hostname}`);
+      }
+      const res = await fetch(u.href, { signal: AbortSignal.timeout(15_000) });
       if (!res.ok)
         throw new Error(`image fetch failed: ${res.status} ${res.statusText}`);
-      base64 = Buffer.from(await res.arrayBuffer()).toString("base64");
+      const cl = Number(res.headers.get("content-length") ?? "0");
+      if (cl > MAX_IMAGE_BYTES) {
+        throw new Error(`image too large: ${cl} bytes (max ${MAX_IMAGE_BYTES})`);
+      }
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength > MAX_IMAGE_BYTES) {
+        throw new Error(`image too large: ${buf.byteLength} bytes (max ${MAX_IMAGE_BYTES})`);
+      }
+      base64 = Buffer.from(buf).toString("base64");
     }
     if (!base64) throw new Error("pass image_url or image_base64");
+    base64 = base64.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
     return callPlugin("set_image_fill", {
       nodeId: args.node_id,
       base64,
@@ -226,28 +263,40 @@ export const createSvg = defineTool({
     name: z.string().optional().describe("Node name in layer list"),
     x: z.number().optional().describe("X position"),
     y: z.number().optional().describe("Y position"),
-    width: z.number().optional().describe("Target width (proportional scale)"),
-    height: z.number().optional().describe("Target height (proportional scale)"),
+    width: z.number().positive().optional().describe("Target width (proportional scale)"),
+    height: z.number().positive().optional().describe("Target height (proportional scale)"),
     color: z.string().optional().describe("Optional hex tint color (e.g. #012969) applied to vector fills"),
   }),
   run: async (args) => {
     let svg = args.svg_content;
     if (!svg && args.svg_path) {
+      if (path.extname(args.svg_path).toLowerCase() !== ".svg") {
+        throw new Error(`svg_path must end with .svg: ${args.svg_path}`);
+      }
+      const stat = await fs.stat(args.svg_path);
+      if (stat.size > MAX_SVG_BYTES) {
+        throw new Error(`svg file too large: ${stat.size} bytes (max ${MAX_SVG_BYTES})`);
+      }
       svg = await fs.readFile(args.svg_path, "utf-8");
     }
     if (!svg) throw new Error("pass svg_content or svg_path");
+    const normColor = args.color ? normalizeHex(args.color) : null;
 
     const code = `
       const svg = ${JSON.stringify(svg)};
       const node = figma.createNodeFromSvg(svg);
-      if (${JSON.stringify(args.name)}) node.name = ${JSON.stringify(args.name)};
-      
-      const parentId = ${JSON.stringify(args.parent_id)};
+      const nodeName = ${JSON.stringify(args.name ?? null)};
+      if (nodeName) node.name = nodeName;
+
+      const parentId = ${JSON.stringify(args.parent_id ?? null)};
       if (parentId) {
         const parent = await figma.getNodeByIdAsync(parentId);
-        if (parent && "appendChild" in parent) {
-          parent.appendChild(node);
+        if (!parent || !("appendChild" in parent)) {
+          node.remove();
+          throw new Error("Parent frame not found: " + parentId);
         }
+        if (parent.type === "PAGE" && typeof parent.loadAsync === "function") await parent.loadAsync();
+        parent.appendChild(node);
       } else {
         figma.currentPage.appendChild(node);
       }
@@ -260,21 +309,22 @@ export const createSvg = defineTool({
       if (node.width > 0 && node.height > 0) {
         if (targetW && targetH) {
           const scale = Math.min(targetW / node.width, targetH / node.height);
-          node.rescale(scale);
+          if (Number.isFinite(scale) && scale > 0) node.rescale(scale);
         } else if (targetW) {
-          node.rescale(targetW / node.width);
+          const scale = targetW / node.width;
+          if (Number.isFinite(scale) && scale > 0) node.rescale(scale);
         } else if (targetH) {
-          node.rescale(targetH / node.height);
+          const scale = targetH / node.height;
+          if (Number.isFinite(scale) && scale > 0) node.rescale(scale);
         }
       }
 
-      const hexColor = ${JSON.stringify(args.color ?? null)};
+      const hexColor = ${JSON.stringify(normColor)};
       if (hexColor) {
-        const clean = hexColor.replace("#", "");
         const rgb = {
-          r: parseInt(clean.substring(0, 2), 16) / 255,
-          g: parseInt(clean.substring(2, 4), 16) / 255,
-          b: parseInt(clean.substring(4, 6), 16) / 255
+          r: parseInt(hexColor.substring(0, 2), 16) / 255,
+          g: parseInt(hexColor.substring(2, 4), 16) / 255,
+          b: parseInt(hexColor.substring(4, 6), 16) / 255
         };
         const applyColor = (n) => {
           if ("fills" in n && Array.isArray(n.fills) && n.fills.length > 0) {
@@ -309,79 +359,65 @@ export const updateText = defineTool({
   schema: z.object({
     node_id: z.string().describe("Text node ID to update"),
     characters: z.string().describe("New text content"),
-    font_size: z.number().optional().describe("Optional new font size in px"),
+    font_size: z.number().positive().optional().describe("Optional new font size in px"),
     font_name: z.object({ family: z.string(), style: z.string() }).optional(),
     color: z.string().optional().describe("Optional new hex fill color (e.g. #012969)"),
     fills: z.array(paint).optional().describe("Optional new fill colors"),
   }),
   run: async (args) => {
+    const normColor = args.color ? normalizeHex(args.color) : null;
     const code = `
       const node = await figma.getNodeByIdAsync(${JSON.stringify(args.node_id)});
       if (!node) throw new Error("Node not found: " + ${JSON.stringify(args.node_id)});
       if (node.type !== "TEXT") throw new Error("Node is not a TEXT node: " + node.type);
 
-      // 1. Fast deduplicated font preloading
-      const loadedFonts = new Set();
-      const loadFontSafe = async (fn) => {
-        if (!fn || fn === figma.mixed) return;
-        const key = fn.family + "::" + fn.style;
-        if (!loadedFonts.has(key)) {
-          loadedFonts.add(key);
-          await figma.loadFontAsync(fn);
-        }
-      };
-
-      if (node.fontName !== figma.mixed) {
-        await loadFontSafe(node.fontName);
-      } else {
-        if (typeof node.getStyledTextSegments === "function") {
-          const segments = node.getStyledTextSegments(["fontName"]);
-          for (const s of segments) {
-            await loadFontSafe(s.fontName);
-          }
-          if (segments.length > 0 && segments[0].fontName && segments[0].fontName !== figma.mixed) {
-            node.fontName = segments[0].fontName;
-          }
-        } else {
-          const len = node.characters.length;
-          for (let i = 0; i < len; i++) {
-            const fn = node.getRangeFontName(i, i + 1);
-            await loadFontSafe(fn);
-          }
-          if (len > 0) {
-            const firstFn = node.getRangeFontName(0, 1);
-            if (firstFn !== figma.mixed) node.fontName = firstFn;
-          }
-        }
-      }
-
-      // 2. Preload target font if specified
-      const targetFont = ${JSON.stringify(args.font_name)};
+      // 1. Preload target or existing fonts (deduplicated) without clobbering mixed runs
+      const targetFont = ${JSON.stringify(args.font_name ?? null)};
       if (targetFont) {
         await figma.loadFontAsync(targetFont);
         node.fontName = targetFont;
+      } else {
+        const loadedFonts = new Set();
+        const loadFontSafe = async (fn) => {
+          if (!fn || fn === figma.mixed) return;
+          const key = fn.family + "::" + fn.style;
+          if (!loadedFonts.has(key)) {
+            loadedFonts.add(key);
+            await figma.loadFontAsync(fn);
+          }
+        };
+        if (node.fontName !== figma.mixed) {
+          await loadFontSafe(node.fontName);
+        } else if (typeof node.getStyledTextSegments === "function") {
+          for (const s of node.getStyledTextSegments(["fontName"])) {
+            await loadFontSafe(s.fontName);
+          }
+        } else {
+          for (let i = 0; i < node.characters.length; i++) {
+            await loadFontSafe(node.getRangeFontName(i, i + 1));
+          }
+        }
       }
 
-      // 3. Update characters
+      // 2. Update characters
       node.characters = ${JSON.stringify(args.characters)};
 
-      // 4. Update optional properties
+      // 3. Update optional properties
       const targetSize = ${args.font_size ?? "null"};
       if (targetSize !== null) node.fontSize = targetSize;
 
-      const hexColor = ${JSON.stringify(args.color ?? null)};
+      const hexColor = ${JSON.stringify(normColor)};
       if (hexColor) {
-        const clean = hexColor.replace("#", "");
         node.fills = [{
           type: "SOLID",
           color: {
-            r: parseInt(clean.substring(0, 2), 16) / 255,
-            g: parseInt(clean.substring(2, 4), 16) / 255,
-            b: parseInt(clean.substring(4, 6), 16) / 255
+            r: parseInt(hexColor.substring(0, 2), 16) / 255,
+            g: parseInt(hexColor.substring(2, 4), 16) / 255,
+            b: parseInt(hexColor.substring(4, 6), 16) / 255
           }
         }];
       } else {
-        const targetFills = ${JSON.stringify(args.fills)};
+        const targetFills = ${JSON.stringify(args.fills ?? null)};
         if (targetFills) node.fills = targetFills;
       }
 
@@ -436,7 +472,8 @@ export const tidyLayout = defineTool({
           } catch {}
           count++;
         }
-      } else if (${JSON.stringify(args.mode)} === "AUTO_LAYOUT" && "layoutMode" in node) {
+      } else if (${JSON.stringify(args.mode)} === "AUTO_LAYOUT") {
+        if (!("layoutMode" in node)) throw new Error("Node does not support AUTO_LAYOUT: " + node.type);
         const rawLm = ${JSON.stringify(args.layout_mode ?? "VERTICAL")};
         const lm = (rawLm === "HORIZONTAL" || rawLm === "VERTICAL") ? rawLm : "VERTICAL";
         node.layoutMode = lm;

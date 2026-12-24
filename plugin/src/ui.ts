@@ -6,7 +6,7 @@
  * exponential backoff, capped at 10s.
  */
 
-const RELAY_URL = "ws://localhost:4395/plugin";
+const RELAY_URL = "ws://127.0.0.1:4395/plugin";
 const MAX_BACKOFF_MS = 10_000;
 const REPLACED_CODE = 4001;
 const HEARTBEAT_MS = 20_000;
@@ -123,6 +123,7 @@ function connect() {
     } catch {
       return;
     }
+    if (!msg || typeof msg !== "object") return;
     if (msg.type === "pong") {
       if (pongTimer) {
         clearTimeout(pongTimer);
@@ -179,6 +180,7 @@ function scheduleReconnect() {
 }
 
 window.onmessage = (event) => {
+  if (event.source !== window.parent) return;
   const d = event.data && event.data.pluginMessage;
   if (!d || d.source !== "figma-bridge") return;
   if (d.type === "response") {
@@ -186,7 +188,7 @@ window.onmessage = (event) => {
       setStatus("figma-bridge send failed, retrying\u2026", true);
     }
   } else if (d.type === "event") {
-    sendSafe({ type: "event", name: d.name, nodes: d.nodes });
+    sendSafe({ type: "event", name: d.name, count: d.count, nodes: d.nodes });
   }
 };
 

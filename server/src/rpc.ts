@@ -4,7 +4,7 @@
 
 import { z } from "zod";
 
-export const RpcId = z.union([z.string(), z.number()]).optional();
+export const RpcId = z.union([z.string(), z.number(), z.null()]).optional();
 
 export const RpcRequest = z.object({
   jsonrpc: z.literal("2.0"),

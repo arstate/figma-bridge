@@ -14,9 +14,17 @@ export const getTree = method(
     filter: z.string().optional(),
   }),
   async ({ nodeId, maxDepth, filter }) => {
-    const re = filter ? new RegExp(filter) : null;
+    let re: RegExp | null = null;
+    if (filter) {
+      try {
+        re = new RegExp(filter);
+      } catch (err) {
+        throw new Error(`invalid filter regex "${filter}": ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     if (!nodeId) await figma.loadAllPagesAsync();
     const root = nodeId ? await requireNode(nodeId) : figma.root;
+    if (root.type === "PAGE" && typeof root.loadAsync === "function") await root.loadAsync();
     return summarize(root, 0, maxDepth, re);
   },
 );
@@ -34,7 +42,9 @@ function summarize(node: BaseNode, depth: number, maxDepth: number, filter: RegE
   if ("visible" in node && !node.visible) out.visible = false;
   if ("children" in node) {
     if (depth < maxDepth) {
-      const kids = filter ? node.children.filter((c) => filter.test(c.type)) : node.children;
+      const kids = filter
+        ? node.children.filter((c) => c.type === "PAGE" || filter.test(c.type))
+        : node.children;
       out.children = kids.map((c) => summarize(c, depth + 1, maxDepth, filter));
     } else {
       out.truncated = true;
@@ -54,6 +64,7 @@ const NODE_KEYS = [
 
 export const getNode = method(z.object({ nodeId: z.string() }), async ({ nodeId }) => {
   const node = await requireNode(nodeId);
+  if (node.type === "PAGE" && typeof node.loadAsync === "function") await node.loadAsync();
   const out: Record<string, unknown> = { id: node.id, name: node.name, type: node.type };
   const rec = node as unknown as Record<string, unknown>;
   for (const key of NODE_KEYS) {

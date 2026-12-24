@@ -113,7 +113,13 @@ function boxKind(node: SceneNode): string | null {
   return "R";
 }
 
+const MAX_GRID_CELLS = 250_000;
+
 function renderMap(boxes: LayoutBox[], grid: { cols: number; rows: number; cell: number }): string {
+  if (grid.cols <= 0 || grid.rows <= 0) return "(empty)";
+  if (grid.cols * grid.rows > MAX_GRID_CELLS) {
+    return `(map omitted: ${grid.cols}x${grid.rows} exceeds ${MAX_GRID_CELLS} cells; increase cell size)`;
+  }
   const cells: string[][] = R.range(0, grid.rows).map(() => new Array<string>(grid.cols).fill("."));
   const owner: (number | null)[][] = R.range(0, grid.rows).map(() => new Array<number | null>(grid.cols).fill(null));
   boxes.forEach((b, i) => {
@@ -215,102 +221,102 @@ async function renderLayout(
   rightEdges: Cluster[],
   issues: Issues,
 ) {
-  const width = node.width;
-  const height = node.height;
+  const width = Math.max(node.width, 0.01);
+  const height = Math.max(node.height, 0.01);
   await figma.loadFontAsync({ family: "Inter", style: "Regular" });
   const canvas = figma.createFrame();
-  canvas.name = "figma-bridge layout (temporary)";
-  canvas.resize(width, height);
-  canvas.x = node.x + width + 200;
-  canvas.y = node.y;
-  canvas.fills = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
-
-  const label = (text: string, x: number, y: number, color: RGB, size = 6) => {
-    const t = figma.createText();
-    t.fontName = { family: "Inter", style: "Regular" };
-    t.fontSize = size;
-    t.characters = text;
-    t.fills = [{ type: "SOLID", color }];
-    t.x = x;
-    t.y = y;
-    canvas.appendChild(t);
-  };
-  const stroke = (x: number, y: number, w: number, h: number, color: RGB, weight: number, dash: number[] = []) => {
-    const r = figma.createRectangle();
-    r.resize(Math.max(w, 0.01), Math.max(h, 0.01));
-    r.x = x;
-    r.y = y;
-    r.fills = [];
-    r.strokes = [{ type: "SOLID", color }];
-    r.strokeWeight = weight;
-    r.strokeAlign = "INSIDE";
-    r.dashPattern = dash;
-    canvas.appendChild(r);
-    return r;
-  };
-  const guide = (x: number, color: RGB) => {
-    const l = figma.createLine();
-    l.resize(height, 0);
-    l.rotation = 90;
-    l.x = x;
-    l.y = height;
-    l.strokes = [{ type: "SOLID", color }];
-    l.strokeWeight = 0.75;
-    l.dashPattern = [4, 4];
-    canvas.appendChild(l);
-  };
-
-  let note: string | undefined;
   try {
-    const shot = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 1 } });
-    const bg = figma.createRectangle();
-    bg.resize(width, height);
-    bg.fills = [{ type: "IMAGE", imageHash: figma.createImage(shot).hash, scaleMode: "FILL" }];
-    bg.opacity = 0.2;
-    canvas.appendChild(bg);
-  } catch (err) {
-    note = `no screenshot underlay: ${err instanceof Error ? err.message : String(err)}`;
-  }
+    canvas.name = "figma-bridge layout (temporary)";
+    canvas.resize(width, height);
+    canvas.x = node.x + width + 200;
+    canvas.y = node.y;
+    canvas.fills = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
 
-  columns.forEach((c, i) => {
-    guide(c.at, KIND_COLORS.T);
-    label(`x ${c.at} (${c.count})`, c.at + 2, 1 + (i % 3) * 7, KIND_COLORS.T);
-  });
-  rightEdges.forEach((c, i) => {
-    guide(c.at, GREEN);
-    label(`${c.at} (${c.count})`, c.at - 30, height - 8 - (i % 3) * 7, GREEN);
-  });
+    const label = (text: string, x: number, y: number, color: RGB, size = 6) => {
+      const t = figma.createText();
+      t.fontName = { family: "Inter", style: "Regular" };
+      t.fontSize = size;
+      t.characters = text;
+      t.fills = [{ type: "SOLID", color }];
+      t.x = x;
+      t.y = y;
+      canvas.appendChild(t);
+    };
+    const stroke = (x: number, y: number, w: number, h: number, color: RGB, weight: number, dash: number[] = []) => {
+      const r = figma.createRectangle();
+      r.resize(Math.max(w, 0.01), Math.max(h, 0.01));
+      r.x = x;
+      r.y = y;
+      r.fills = [];
+      r.strokes = [{ type: "SOLID", color }];
+      r.strokeWeight = weight;
+      r.strokeAlign = "INSIDE";
+      r.dashPattern = dash;
+      canvas.appendChild(r);
+      return r;
+    };
+    const guide = (x: number, color: RGB) => {
+      const l = figma.createLine();
+      l.resize(height, 0);
+      l.rotation = 90;
+      l.x = x;
+      l.y = height;
+      l.strokes = [{ type: "SOLID", color }];
+      l.strokeWeight = 0.75;
+      l.dashPattern = [4, 4];
+      canvas.appendChild(l);
+    };
 
-  const overflowIds = new Set(issues.overflow.map((o) => o.id));
-  for (const b of boxes) {
-    const bad = overflowIds.has(b.id);
-    const color = bad ? RED : KIND_COLORS[b.kind];
-    stroke(b.x, b.y, b.w, b.h, color, bad ? 1.5 : 0.75);
-    label(
-      `${b.id} ${b.kind} ${R.round(b.x, 1)},${R.round(b.y, 1)} ${R.round(b.w, 1)}x${R.round(b.h, 1)}`,
-      b.x + 2, b.y + 1, color,
-    );
-  }
+    let note: string | undefined;
+    try {
+      const shot = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 1 } });
+      const bg = figma.createRectangle();
+      bg.resize(width, height);
+      bg.fills = [{ type: "IMAGE", imageHash: figma.createImage(shot).hash, scaleMode: "FILL" }];
+      bg.opacity = 0.2;
+      canvas.appendChild(bg);
+    } catch (err) {
+      note = `no screenshot underlay: ${err instanceof Error ? err.message : String(err)}`;
+    }
 
-  const byId = new Map(boxes.map((b) => [b.id, b]));
-  for (const o of issues.overlaps) {
-    const a = byId.get(o.a.split(" ")[0]);
-    const b = byId.get(o.b.split(" ")[0]);
-    if (!a || !b) continue;
-    const x = Math.max(a.x, b.x);
-    const y = Math.max(a.y, b.y);
-    const r = stroke(x, y, Math.min(a.x + a.w, b.x + b.w) - x, Math.min(a.y + a.h, b.y + b.h) - y, RED, 1);
-    r.fills = [{ type: "SOLID", color: RED, opacity: 0.15 }];
-  }
-  for (const m of issues.nearMiss) {
-    const b = byId.get(m.id);
-    if (!b) continue;
-    const y = b.y + Math.min(b.h / 2, 12);
-    stroke(Math.min(m.at, m.column), y, Math.abs(m.at - m.column), 0.01, RED, 1.5);
-    label(`${m.edge} off by ${R.round(Math.abs(m.at - m.column), 1)}`, Math.max(m.at, m.column) + 2, y - 3, RED);
-  }
+    columns.forEach((c, i) => {
+      guide(c.at, KIND_COLORS.T);
+      label(`x ${c.at} (${c.count})`, c.at + 2, 1 + (i % 3) * 7, KIND_COLORS.T);
+    });
+    rightEdges.forEach((c, i) => {
+      guide(c.at, GREEN);
+      label(`${c.at} (${c.count})`, Math.max(0, c.at - 30), height - 8 - (i % 3) * 7, GREEN);
+    });
 
-  try {
+    const overflowIds = new Set(issues.overflow.map((o) => o.id));
+    for (const b of boxes) {
+      const bad = overflowIds.has(b.id);
+      const color = bad ? RED : KIND_COLORS[b.kind];
+      stroke(b.x, b.y, b.w, b.h, color, bad ? 1.5 : 0.75);
+      label(
+        `${b.id} ${b.kind} ${R.round(b.x, 1)},${R.round(b.y, 1)} ${R.round(b.w, 1)}x${R.round(b.h, 1)}`,
+        b.x + 2, b.y + 1, color,
+      );
+    }
+
+    const byId = new Map(boxes.map((b) => [b.id, b]));
+    for (const o of issues.overlaps) {
+      const a = byId.get(o.a.split(" ")[0]);
+      const b = byId.get(o.b.split(" ")[0]);
+      if (!a || !b) continue;
+      const x = Math.max(a.x, b.x);
+      const y = Math.max(a.y, b.y);
+      const r = stroke(x, y, Math.min(a.x + a.w, b.x + b.w) - x, Math.min(a.y + a.h, b.y + b.h) - y, RED, 1);
+      r.fills = [{ type: "SOLID", color: RED, opacity: 0.15 }];
+    }
+    for (const m of issues.nearMiss) {
+      const b = byId.get(m.id);
+      if (!b) continue;
+      const y = b.y + Math.min(b.h / 2, 12);
+      stroke(Math.min(m.at, m.column), y, Math.abs(m.at - m.column), 0.01, RED, 1.5);
+      label(`${m.edge} off by ${R.round(Math.abs(m.at - m.column), 1)}`, Math.max(m.at, m.column) + 2, y - 3, RED);
+    }
+
     const bytes = await canvas.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 } });
     return { data: bytesToBase64(bytes), mimeType: "image/png", note };
   } finally {

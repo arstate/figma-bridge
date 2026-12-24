@@ -33,7 +33,13 @@ function make<T>(inner: Inner): Schema<T> {
       try {
         return { success: true, data: schema.parse(value) };
       } catch (issues) {
-        return { success: false, error: { issues: issues as Issue[] } };
+        if (Array.isArray(issues)) {
+          return { success: false, error: { issues: issues as Issue[] } };
+        }
+        return {
+          success: false,
+          error: { issues: [{ path: "", message: issues instanceof Error ? issues.message : String(issues) }] },
+        };
       }
     },
     optional: () => make<T | undefined>((value, path, issues) =>
@@ -46,6 +52,9 @@ function make<T>(inner: Inner): Schema<T> {
   return schema;
 }
 
+const joinPath = (...parts: Array<string | number>) =>
+  parts.map(String).filter(Boolean).join(".");
+
 function fail(path: string, message: string): never {
   throw [{ path, message }];
 }
@@ -56,28 +65,21 @@ export const z = {
     return value;
   }),
   number: (): NumberSchema => {
-    const checks: Array<(value: number, path: string) => void> = [];
-    const build = (): NumberSchema => {
+    const build = (checks: Array<(value: number, path: string) => void>): NumberSchema => {
       const num = make<number>((value, path) => {
-        if (typeof value !== "number" || Number.isNaN(value)) fail(path, "expected number");
+        if (typeof value !== "number" || !Number.isFinite(value)) fail(path, "expected finite number");
         for (const check of checks) check(value, path);
         return value;
       }) as NumberSchema;
-      num.positive = () => {
-        checks.push((value, path) => { if (value <= 0) fail(path, "expected positive number"); });
-        return build();
-      };
-      num.int = () => {
-        checks.push((value, path) => { if (!Number.isInteger(value)) fail(path, "expected integer"); });
-        return build();
-      };
-      num.min = (bound: number) => {
-        checks.push((value, path) => { if (value < bound) fail(path, `expected number >= ${bound}`); });
-        return build();
-      };
+      num.positive = () =>
+        build([...checks, (value, path) => { if (value <= 0) fail(path, "expected positive number"); }]);
+      num.int = () =>
+        build([...checks, (value, path) => { if (!Number.isInteger(value)) fail(path, "expected integer"); }]);
+      num.min = (bound: number) =>
+        build([...checks, (value, path) => { if (value < bound) fail(path, `expected number >= ${bound}`); }]);
       return num;
     };
-    return build();
+    return build([]);
   },
   boolean: () => make<boolean>((value, path) => {
     if (typeof value !== "boolean") fail(path, "expected boolean");
@@ -96,7 +98,7 @@ export const z = {
         try {
           return item.parse(entry);
         } catch (caught) {
-          issues.push(...(caught as Issue[]).map((issue) => ({ ...issue, path: `${path}.${i}.${issue.path}`.replace(/^\.+/, "") })));
+          issues.push(...(caught as Issue[]).map((issue) => ({ ...issue, path: joinPath(path, i, issue.path) })));
           throw issues;
         }
       });
@@ -109,7 +111,7 @@ export const z = {
         try {
           out[key] = valueSchema.parse(entry);
         } catch (caught) {
-          issues.push(...(caught as Issue[]).map((issue) => ({ ...issue, path: `${path}.${key}.${issue.path}`.replace(/^\.+/, "") })));
+          issues.push(...(caught as Issue[]).map((issue) => ({ ...issue, path: joinPath(path, key, issue.path) })));
           throw issues;
         }
       }
@@ -123,7 +125,7 @@ export const z = {
         try {
           out[key] = fieldSchema.parse((value as Record<string, unknown>)[key]);
         } catch (caught) {
-          issues.push(...(caught as Issue[]).map((issue) => ({ ...issue, path: `${path}.${key}.${issue.path}`.replace(/^\.+/, "") })));
+          issues.push(...(caught as Issue[]).map((issue) => ({ ...issue, path: joinPath(path, key, issue.path) })));
           throw issues;
         }
       }

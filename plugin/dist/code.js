@@ -15,7 +15,13 @@
         try {
           return { success: true, data: schema.parse(value) };
         } catch (issues) {
-          return { success: false, error: { issues } };
+          if (Array.isArray(issues)) {
+            return { success: false, error: { issues } };
+          }
+          return {
+            success: false,
+            error: { issues: [{ path: "", message: issues instanceof Error ? issues.message : String(issues) }] }
+          };
         }
       },
       optional: () => make((value, path, issues) => value === undefined ? undefined : run(value, path, issues)),
@@ -24,6 +30,7 @@
     };
     return schema;
   }
+  var joinPath = (...parts) => parts.map(String).filter(Boolean).join(".");
   function fail(path, message) {
     throw [{ path, message }];
   }
@@ -34,39 +41,29 @@
       return value;
     }),
     number: () => {
-      const checks = [];
-      const build = () => {
+      const build = (checks) => {
         const num = make((value, path) => {
-          if (typeof value !== "number" || Number.isNaN(value))
-            fail(path, "expected number");
+          if (typeof value !== "number" || !Number.isFinite(value))
+            fail(path, "expected finite number");
           for (const check of checks)
             check(value, path);
           return value;
         });
-        num.positive = () => {
-          checks.push((value, path) => {
-            if (value <= 0)
-              fail(path, "expected positive number");
-          });
-          return build();
-        };
-        num.int = () => {
-          checks.push((value, path) => {
-            if (!Number.isInteger(value))
-              fail(path, "expected integer");
-          });
-          return build();
-        };
-        num.min = (bound) => {
-          checks.push((value, path) => {
-            if (value < bound)
-              fail(path, `expected number >= ${bound}`);
-          });
-          return build();
-        };
+        num.positive = () => build([...checks, (value, path) => {
+          if (value <= 0)
+            fail(path, "expected positive number");
+        }]);
+        num.int = () => build([...checks, (value, path) => {
+          if (!Number.isInteger(value))
+            fail(path, "expected integer");
+        }]);
+        num.min = (bound) => build([...checks, (value, path) => {
+          if (value < bound)
+            fail(path, `expected number >= ${bound}`);
+        }]);
         return num;
       };
-      return build();
+      return build([]);
     },
     boolean: () => make((value, path) => {
       if (typeof value !== "boolean")
@@ -86,7 +83,7 @@
         try {
           return item.parse(entry);
         } catch (caught) {
-          issues.push(...caught.map((issue) => ({ ...issue, path: `${path}.${i}.${issue.path}`.replace(/^\.+/, "") })));
+          issues.push(...caught.map((issue) => ({ ...issue, path: joinPath(path, i, issue.path) })));
           throw issues;
         }
       });
@@ -99,7 +96,7 @@
         try {
           out[key] = valueSchema.parse(entry);
         } catch (caught) {
-          issues.push(...caught.map((issue) => ({ ...issue, path: `${path}.${key}.${issue.path}`.replace(/^\.+/, "") })));
+          issues.push(...caught.map((issue) => ({ ...issue, path: joinPath(path, key, issue.path) })));
           throw issues;
         }
       }
@@ -113,7 +110,7 @@
         try {
           out[key] = fieldSchema.parse(value[key]);
         } catch (caught) {
-          issues.push(...caught.map((issue) => ({ ...issue, path: `${path}.${key}.${issue.path}`.replace(/^\.+/, "") })));
+          issues.push(...caught.map((issue) => ({ ...issue, path: joinPath(path, key, issue.path) })));
           throw issues;
         }
       }
@@ -363,10 +360,19 @@
     maxDepth: z.number().int().min(0).default(6),
     filter: z.string().optional()
   }), async ({ nodeId, maxDepth, filter }) => {
-    const re = filter ? new RegExp(filter) : null;
+    let re = null;
+    if (filter) {
+      try {
+        re = new RegExp(filter);
+      } catch (err) {
+        throw new Error(`invalid filter regex "${filter}": ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     if (!nodeId)
       await figma.loadAllPagesAsync();
     const root = nodeId ? await requireNode(nodeId) : figma.root;
+    if (root.type === "PAGE" && typeof root.loadAsync === "function")
+      await root.loadAsync();
     return summarize(root, 0, maxDepth, re);
   });
   function summarize(node, depth, maxDepth, filter) {
@@ -383,7 +389,7 @@
       out.visible = false;
     if ("children" in node) {
       if (depth < maxDepth) {
-        const kids = filter ? node.children.filter((c) => filter.test(c.type)) : node.children;
+        const kids = filter ? node.children.filter((c) => c.type === "PAGE" || filter.test(c.type)) : node.children;
         out.children = kids.map((c) => summarize(c, depth + 1, maxDepth, filter));
       } else {
         out.truncated = true;
@@ -418,6 +424,8 @@
   ];
   var getNode = method(z.object({ nodeId: z.string() }), async ({ nodeId }) => {
     const node = await requireNode(nodeId);
+    if (node.type === "PAGE" && typeof node.loadAsync === "function")
+      await node.loadAsync();
     const out = { id: node.id, name: node.name, type: node.type };
     const rec = node;
     for (const key of NODE_KEYS) {
@@ -530,7 +538,13 @@
       return "L";
     return "R";
   }
+  var MAX_GRID_CELLS = 250000;
   function renderMap(boxes, grid) {
+    if (grid.cols <= 0 || grid.rows <= 0)
+      return "(empty)";
+    if (grid.cols * grid.rows > MAX_GRID_CELLS) {
+      return `(map omitted: ${grid.cols}x${grid.rows} exceeds ${MAX_GRID_CELLS} cells; increase cell size)`;
+    }
     const cells = t8(0, grid.rows).map(() => new Array(grid.cols).fill("."));
     const owner = t8(0, grid.rows).map(() => new Array(grid.cols).fill(null));
     boxes.forEach((b, i4) => {
@@ -606,95 +620,95 @@
   var RED = { r: 0.9, g: 0.1, b: 0.1 };
   var GREEN = { r: 0.1, g: 0.6, b: 0.3 };
   async function renderLayout(node, boxes, columns, rightEdges, issues) {
-    const width = node.width;
-    const height = node.height;
+    const width = Math.max(node.width, 0.01);
+    const height = Math.max(node.height, 0.01);
     await figma.loadFontAsync({ family: "Inter", style: "Regular" });
     const canvas = figma.createFrame();
-    canvas.name = "figma-bridge layout (temporary)";
-    canvas.resize(width, height);
-    canvas.x = node.x + width + 200;
-    canvas.y = node.y;
-    canvas.fills = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
-    const label = (text, x, y, color, size = 6) => {
-      const t10 = figma.createText();
-      t10.fontName = { family: "Inter", style: "Regular" };
-      t10.fontSize = size;
-      t10.characters = text;
-      t10.fills = [{ type: "SOLID", color }];
-      t10.x = x;
-      t10.y = y;
-      canvas.appendChild(t10);
-    };
-    const stroke = (x, y, w, h, color, weight, dash = []) => {
-      const r5 = figma.createRectangle();
-      r5.resize(Math.max(w, 0.01), Math.max(h, 0.01));
-      r5.x = x;
-      r5.y = y;
-      r5.fills = [];
-      r5.strokes = [{ type: "SOLID", color }];
-      r5.strokeWeight = weight;
-      r5.strokeAlign = "INSIDE";
-      r5.dashPattern = dash;
-      canvas.appendChild(r5);
-      return r5;
-    };
-    const guide = (x, color) => {
-      const l = figma.createLine();
-      l.resize(height, 0);
-      l.rotation = 90;
-      l.x = x;
-      l.y = height;
-      l.strokes = [{ type: "SOLID", color }];
-      l.strokeWeight = 0.75;
-      l.dashPattern = [4, 4];
-      canvas.appendChild(l);
-    };
-    let note;
     try {
-      const shot = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 1 } });
-      const bg = figma.createRectangle();
-      bg.resize(width, height);
-      bg.fills = [{ type: "IMAGE", imageHash: figma.createImage(shot).hash, scaleMode: "FILL" }];
-      bg.opacity = 0.2;
-      canvas.appendChild(bg);
-    } catch (err) {
-      note = `no screenshot underlay: ${err instanceof Error ? err.message : String(err)}`;
-    }
-    columns.forEach((c, i4) => {
-      guide(c.at, KIND_COLORS.T);
-      label(`x ${c.at} (${c.count})`, c.at + 2, 1 + i4 % 3 * 7, KIND_COLORS.T);
-    });
-    rightEdges.forEach((c, i4) => {
-      guide(c.at, GREEN);
-      label(`${c.at} (${c.count})`, c.at - 30, height - 8 - i4 % 3 * 7, GREEN);
-    });
-    const overflowIds = new Set(issues.overflow.map((o) => o.id));
-    for (const b of boxes) {
-      const bad = overflowIds.has(b.id);
-      const color = bad ? RED : KIND_COLORS[b.kind];
-      stroke(b.x, b.y, b.w, b.h, color, bad ? 1.5 : 0.75);
-      label(`${b.id} ${b.kind} ${n6(b.x, 1)},${n6(b.y, 1)} ${n6(b.w, 1)}x${n6(b.h, 1)}`, b.x + 2, b.y + 1, color);
-    }
-    const byId = new Map(boxes.map((b) => [b.id, b]));
-    for (const o of issues.overlaps) {
-      const a3 = byId.get(o.a.split(" ")[0]);
-      const b = byId.get(o.b.split(" ")[0]);
-      if (!a3 || !b)
-        continue;
-      const x = Math.max(a3.x, b.x);
-      const y = Math.max(a3.y, b.y);
-      const r5 = stroke(x, y, Math.min(a3.x + a3.w, b.x + b.w) - x, Math.min(a3.y + a3.h, b.y + b.h) - y, RED, 1);
-      r5.fills = [{ type: "SOLID", color: RED, opacity: 0.15 }];
-    }
-    for (const m of issues.nearMiss) {
-      const b = byId.get(m.id);
-      if (!b)
-        continue;
-      const y = b.y + Math.min(b.h / 2, 12);
-      stroke(Math.min(m.at, m.column), y, Math.abs(m.at - m.column), 0.01, RED, 1.5);
-      label(`${m.edge} off by ${n6(Math.abs(m.at - m.column), 1)}`, Math.max(m.at, m.column) + 2, y - 3, RED);
-    }
-    try {
+      canvas.name = "figma-bridge layout (temporary)";
+      canvas.resize(width, height);
+      canvas.x = node.x + width + 200;
+      canvas.y = node.y;
+      canvas.fills = [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }];
+      const label = (text, x, y, color, size = 6) => {
+        const t10 = figma.createText();
+        t10.fontName = { family: "Inter", style: "Regular" };
+        t10.fontSize = size;
+        t10.characters = text;
+        t10.fills = [{ type: "SOLID", color }];
+        t10.x = x;
+        t10.y = y;
+        canvas.appendChild(t10);
+      };
+      const stroke = (x, y, w, h, color, weight, dash = []) => {
+        const r5 = figma.createRectangle();
+        r5.resize(Math.max(w, 0.01), Math.max(h, 0.01));
+        r5.x = x;
+        r5.y = y;
+        r5.fills = [];
+        r5.strokes = [{ type: "SOLID", color }];
+        r5.strokeWeight = weight;
+        r5.strokeAlign = "INSIDE";
+        r5.dashPattern = dash;
+        canvas.appendChild(r5);
+        return r5;
+      };
+      const guide = (x, color) => {
+        const l = figma.createLine();
+        l.resize(height, 0);
+        l.rotation = 90;
+        l.x = x;
+        l.y = height;
+        l.strokes = [{ type: "SOLID", color }];
+        l.strokeWeight = 0.75;
+        l.dashPattern = [4, 4];
+        canvas.appendChild(l);
+      };
+      let note;
+      try {
+        const shot = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 1 } });
+        const bg = figma.createRectangle();
+        bg.resize(width, height);
+        bg.fills = [{ type: "IMAGE", imageHash: figma.createImage(shot).hash, scaleMode: "FILL" }];
+        bg.opacity = 0.2;
+        canvas.appendChild(bg);
+      } catch (err) {
+        note = `no screenshot underlay: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      columns.forEach((c, i4) => {
+        guide(c.at, KIND_COLORS.T);
+        label(`x ${c.at} (${c.count})`, c.at + 2, 1 + i4 % 3 * 7, KIND_COLORS.T);
+      });
+      rightEdges.forEach((c, i4) => {
+        guide(c.at, GREEN);
+        label(`${c.at} (${c.count})`, Math.max(0, c.at - 30), height - 8 - i4 % 3 * 7, GREEN);
+      });
+      const overflowIds = new Set(issues.overflow.map((o) => o.id));
+      for (const b of boxes) {
+        const bad = overflowIds.has(b.id);
+        const color = bad ? RED : KIND_COLORS[b.kind];
+        stroke(b.x, b.y, b.w, b.h, color, bad ? 1.5 : 0.75);
+        label(`${b.id} ${b.kind} ${n6(b.x, 1)},${n6(b.y, 1)} ${n6(b.w, 1)}x${n6(b.h, 1)}`, b.x + 2, b.y + 1, color);
+      }
+      const byId = new Map(boxes.map((b) => [b.id, b]));
+      for (const o of issues.overlaps) {
+        const a3 = byId.get(o.a.split(" ")[0]);
+        const b = byId.get(o.b.split(" ")[0]);
+        if (!a3 || !b)
+          continue;
+        const x = Math.max(a3.x, b.x);
+        const y = Math.max(a3.y, b.y);
+        const r5 = stroke(x, y, Math.min(a3.x + a3.w, b.x + b.w) - x, Math.min(a3.y + a3.h, b.y + b.h) - y, RED, 1);
+        r5.fills = [{ type: "SOLID", color: RED, opacity: 0.15 }];
+      }
+      for (const m of issues.nearMiss) {
+        const b = byId.get(m.id);
+        if (!b)
+          continue;
+        const y = b.y + Math.min(b.h / 2, 12);
+        stroke(Math.min(m.at, m.column), y, Math.abs(m.at - m.column), 0.01, RED, 1.5);
+        label(`${m.edge} off by ${n6(Math.abs(m.at - m.column), 1)}`, Math.max(m.at, m.column) + 2, y - 3, RED);
+      }
       const bytes = await canvas.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 2 } });
       return { data: bytesToBase64(bytes), mimeType: "image/png", note };
     } finally {
@@ -714,7 +728,12 @@
   var parentOf = async (parentId) => {
     if (!parentId)
       return figma.currentPage;
-    return requireNode(parentId);
+    const node = await requireNode(parentId);
+    if (node.type === "PAGE" && typeof node.loadAsync === "function")
+      await node.loadAsync();
+    if (!("appendChild" in node))
+      throw new Error(`node ${parentId} cannot have children`);
+    return node;
   };
   var xy = (params, node) => {
     if (params.x !== undefined)
@@ -751,6 +770,9 @@
       frame.cornerRadius = p.cornerRadius;
     if (p.layoutMode && p.layoutMode !== "NONE") {
       frame.layoutMode = p.layoutMode;
+      frame.primaryAxisSizingMode = "FIXED";
+      frame.counterAxisSizingMode = "FIXED";
+      frame.resize(p.width, p.height);
       for (const [key, value] of Object.entries(p)) {
         if (value === undefined || !["itemSpacing", "paddingLeft", "paddingRight", "paddingTop", "paddingBottom", "primaryAxisAlignItems", "counterAxisAlignItems"].includes(key))
           continue;
@@ -789,8 +811,8 @@
       text.textAlignHorizontal = p.textAlignHorizontal;
     if (p.textAutoResize)
       text.textAutoResize = p.textAutoResize;
-    if (p.width !== undefined && p.height !== undefined)
-      text.resize(p.width, p.height);
+    if (p.width !== undefined)
+      text.resize(p.width, p.height ?? Math.max(text.height, 0.01));
     xy(p, text);
     parent.appendChild(text);
     return { id: text.id, name: text.name };
@@ -831,21 +853,25 @@
   });
   var setEffects = method(z.object({ nodeId: z.string(), effects: z.array(z.any()) }), async ({ nodeId, effects }) => {
     const node = await requireNode(nodeId);
+    if (!("effects" in node))
+      throw new Error(`node ${nodeId} (${node.type}) has no effects`);
     node.effects = effects;
     return { id: node.id, effects: serialize(node.effects) };
   });
-  var paint = (prop) => method(z.object({
-    nodeId: z.string(),
-    fills: z.array(z.any()).optional(),
-    strokes: z.array(z.any()).optional()
-  }), async ({ nodeId, fills, strokes }) => {
-    const value = (prop === "fills" ? fills : strokes) ?? [];
+  var setFills = method(z.object({ nodeId: z.string(), fills: z.array(z.any()) }), async ({ nodeId, fills }) => {
     const node = await requireNode(nodeId);
-    node[prop] = value;
-    return { id: node.id, [prop]: serialize(node[prop]) };
+    if (!("fills" in node))
+      throw new Error(`node ${nodeId} (${node.type}) has no fills`);
+    node.fills = fills;
+    return { id: node.id, fills: serialize(node.fills) };
   });
-  var setFills = paint("fills");
-  var setStrokes = paint("strokes");
+  var setStrokes = method(z.object({ nodeId: z.string(), strokes: z.array(z.any()) }), async ({ nodeId, strokes }) => {
+    const node = await requireNode(nodeId);
+    if (!("strokes" in node))
+      throw new Error(`node ${nodeId} (${node.type}) has no strokes`);
+    node.strokes = strokes;
+    return { id: node.id, strokes: serialize(node.strokes) };
+  });
   var importComponent = method(z.object({ componentKey: z.string(), parentId: z.string().optional(), x: z.number().optional(), y: z.number().optional() }), async ({ componentKey, parentId, ...pos }) => {
     const component = await figma.importComponentByKeyAsync(componentKey);
     const instance = component.createInstance();
@@ -886,7 +912,7 @@
     if (n8.type === "TEXT") {
       base.characters = n8.characters;
       base.fontSize = typeof n8.fontSize === "number" ? n8.fontSize : "mixed";
-      base.fontName = n8.fontName;
+      base.fontName = n8.fontName === figma.mixed ? "mixed" : serialize(n8.fontName);
       base.textAlignHorizontal = n8.textAlignHorizontal;
       base.textAlignVertical = n8.textAlignVertical;
       base.textAutoResize = n8.textAutoResize;
@@ -905,14 +931,14 @@
       base.cornerRadius = n8.cornerRadius;
     }
     if ("fills" in n8 && Array.isArray(n8.fills)) {
-      base.fills = n8.fills;
+      base.fills = serialize(n8.fills);
     }
     if ("strokes" in n8 && Array.isArray(n8.strokes)) {
-      base.strokes = n8.strokes;
-      base.strokeWeight = n8.strokeWeight;
+      base.strokes = serialize(n8.strokes);
+      base.strokeWeight = n8.strokeWeight === figma.mixed ? "mixed" : n8.strokeWeight;
     }
     if ("effects" in n8 && Array.isArray(n8.effects)) {
-      base.effects = n8.effects;
+      base.effects = serialize(n8.effects);
     }
     if ("opacity" in n8 && typeof n8.opacity === "number") {
       base.opacity = n8.opacity;
@@ -1017,7 +1043,10 @@
     page: figma.currentPage.name
   }));
   var hexToRgb = (h) => {
-    const c = h.replace("#", "");
+    const raw = h.trim().replace(/^#/, "").toLowerCase();
+    const c = /^[0-9a-f]{3}$/.test(raw) ? raw[0] + raw[0] + raw[1] + raw[1] + raw[2] + raw[2] : raw;
+    if (!/^[0-9a-f]{6}$/.test(c))
+      throw new Error(`invalid hex color: ${h}`);
     return {
       r: parseInt(c.slice(0, 2), 16) / 255,
       g: parseInt(c.slice(2, 4), 16) / 255,
@@ -1061,6 +1090,11 @@
       }
       if (o.layout && o.layout !== "NONE") {
         f.layoutMode = o.layout;
+        if (o.w !== undefined || o.h !== undefined) {
+          f.primaryAxisSizingMode = "FIXED";
+          f.counterAxisSizingMode = "FIXED";
+          f.resize(o.w ?? 100, o.h ?? 100);
+        }
         if (o.gap !== undefined)
           f.itemSpacing = o.gap;
         if (o.pad !== undefined)

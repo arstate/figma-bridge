@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { callPlugin, exec, selectionCache } from "../relay-client";
 import { defineTool, image, json, text, type Content } from "./registry";
-import { SELECTION_CACHE_MS, wildcardToRegex } from "../util";
+import { normalizeHex, SELECTION_CACHE_MS, wildcardToRegex } from "../util";
 
 export const getBasicInfo = defineTool({
   description:
@@ -18,7 +18,15 @@ export const getBasicInfo = defineTool({
   const page = figma.currentPage;
   const fonts = new Set();
   for (const n of page.findAll(n => n.type === "TEXT")) {
-    try { fonts.add(n.fontName.family); } catch {}
+    try {
+      if (n.fontName && n.fontName !== figma.mixed && n.fontName.family) {
+        fonts.add(n.fontName.family);
+      } else if (typeof n.getStyledTextSegments === "function") {
+        for (const seg of n.getStyledTextSegments(["fontName"])) {
+          if (seg.fontName && seg.fontName.family) fonts.add(seg.fontName.family);
+        }
+      }
+    } catch {}
   }
   return {
     fileName: file.name,
@@ -63,7 +71,7 @@ export const findNodes = defineTool({
         .optional()
         .describe("Computed style filters, ANDed together"),
       page_id: z.string().optional().describe("Page to search; defaults to the current page"),
-      limit: z.number().optional().describe("Max results, default 50"),
+      limit: z.number().int().min(1).max(1000).optional().describe("Max results, default 50"),
     })
     .refine(
       (a) => a.text || a.color || (a.filters?.length ?? 0) > 0,
@@ -75,16 +83,24 @@ export const findNodes = defineTool({
     const checks: string[] = [];
     const matched: string[] = [];
     const esc = (s: string) => JSON.stringify(s);
-    const solidHex = (hex: string) =>
-      `"fills" in n && Array.isArray(n.fills) && n.fills.some(f => f.type === "SOLID" && f.color && ((Math.round(f.color.r*255)<<16) | (Math.round(f.color.g*255)<<8) | Math.round(f.color.b*255)).toString(16).padStart(6,"0").startsWith(${esc(hex.slice(0, 6))}))`;
+    const numOf = (name: string, value: string) => {
+      if (value.trim() === "") throw new Error(`invalid numeric value for ${name}: "${value}"`);
+      const n = Number(value);
+      if (!Number.isFinite(n)) throw new Error(`invalid numeric value for ${name}: "${value}"`);
+      return n;
+    };
+    const solidHex = (hex: string) => {
+      const norm = normalizeHex(hex);
+      return `"fills" in n && Array.isArray(n.fills) && n.fills.some(f => f.visible !== false && f.type === "SOLID" && f.color && ((Math.min(255, Math.max(0, Math.round(f.color.r*255)))<<16) | (Math.min(255, Math.max(0, Math.round(f.color.g*255)))<<8) | Math.min(255, Math.max(0, Math.round(f.color.b*255)))).toString(16).padStart(6,"0") === ${esc(norm)})`;
+    };
 
     if (args.text) {
       const re = wildcardToRegex(args.text).source;
-      checks.push(`n.type === "TEXT" && /${re}/.test(n.characters)`);
+      checks.push(`n.type === "TEXT" && new RegExp(${esc(re)}, "i").test(n.characters)`);
       matched.push(`{ textValue: ${esc(args.text)} }`);
     }
     if (args.color) {
-      checks.push(solidHex(args.color.replace("#", "").toLowerCase()));
+      checks.push(solidHex(args.color));
       matched.push(`{ styleName: "background-color", styleValue: ${esc(args.color)} }`);
     }
     for (const f of args.filters ?? []) {
@@ -93,24 +109,25 @@ export const findNodes = defineTool({
       if (name === "background-color") {
         checks.push(
           value.startsWith("--")
-            ? `"fills" in n && Array.isArray(n.fills) && n.fills.some(f => f.styleId && styleNames[f.styleId] && styleNames[f.styleId].split("/").pop() === ${esc(value.replace(/^--/, ""))})`
-            : solidHex(value.replace("#", "").toLowerCase()),
+            ? `"fillStyleId" in n && typeof n.fillStyleId === "string" && styleNames[n.fillStyleId] && styleNames[n.fillStyleId].split("/").pop() === ${esc(value.replace(/^--/, ""))}`
+            : solidHex(value),
         );
       } else if (name === "font-size") {
-        checks.push(`n.type === "TEXT" && typeof n.fontSize === "number" && Math.abs(n.fontSize - ${Number(value)}) < 0.01`);
+        checks.push(`n.type === "TEXT" && typeof n.fontSize === "number" && Math.abs(n.fontSize - ${numOf(name, value)}) < 0.01`);
       } else if (name === "font-family") {
         checks.push(`n.type === "TEXT" && n.fontName && typeof n.fontName === "object" && n.fontName.family === ${esc(value)}`);
       } else if (name === "opacity") {
-        checks.push(`"opacity" in n && Math.abs(n.opacity - ${Number(value)}) < 0.01`);
+        checks.push(`"opacity" in n && Math.abs(n.opacity - ${numOf(name, value)}) < 0.01`);
       } else if (name === "width") {
-        checks.push(`"width" in n && Math.abs(n.width - ${Number(value)}) < 0.01`);
+        checks.push(`"width" in n && Math.abs(n.width - ${numOf(name, value)}) < 0.01`);
       } else if (name === "height") {
-        checks.push(`"height" in n && Math.abs(n.height - ${Number(value)}) < 0.01`);
+        checks.push(`"height" in n && Math.abs(n.height - ${numOf(name, value)}) < 0.01`);
       } else {
-        checks.push(`"cornerRadius" in n && typeof n.cornerRadius === "number" && Math.abs(n.cornerRadius - ${Number(value)}) < 0.01`);
+        checks.push(`"cornerRadius" in n && typeof n.cornerRadius === "number" && Math.abs(n.cornerRadius - ${numOf(name, value)}) < 0.01`);
       }
       matched.push(`{ styleName: ${esc(name)}, styleValue: ${esc(value)} }`);
     }
+    if (checks.length === 0) checks.push("true");
 
     const page = args.page_id
       ? `await figma.getNodeByIdAsync(${JSON.stringify(args.page_id)})`
@@ -120,13 +137,14 @@ export const findNodes = defineTool({
   for (const s of (await figma.getLocalPaintStylesAsync())) styleNames[s.id] = s.name;
   const page = ${page};
   if (!page) throw new Error("page not found");
+  if (page.type === "PAGE" && typeof page.loadAsync === "function") await page.loadAsync();
+  if (!("findAll" in page)) throw new Error("node is not searchable");
   const out = [];
   for (const n of page.findAll(n => ${checks.join(" && ")})) {
     const entry = { id: n.id, name: n.name, type: n.type };
     try {
-      if ("fills" in n && Array.isArray(n.fills)) {
-        const bound = n.fills.find(f => f.styleId && styleNames[f.styleId]);
-        if (bound) entry.token = styleNames[bound.styleId];
+      if ("fillStyleId" in n && typeof n.fillStyleId === "string" && styleNames[n.fillStyleId]) {
+        entry.token = styleNames[n.fillStyleId];
       }
     } catch {}
     out.push(entry);
@@ -180,9 +198,10 @@ export const getTree = defineTool({
     "Read the document node tree: ids, names, types, layout, text content (truncated), and sizes. Cheaper than execute for orientation. Returns the subtree under node_id (default: document root), capped by max_depth.",
   schema: z.object({
     node_id: z.string().optional().describe("Subtree root; omit for the whole document"),
-    max_depth: z.number().optional().describe("Depth cap, default 6"),
+    max_depth: z.number().int().min(0).optional().describe("Depth cap, default 6"),
     filter: z.string().optional().describe("Regex; only node types matching it are expanded"),
   }),
+  annotations: { readOnlyHint: true },
   run: (args) =>
     callPlugin("get_tree", {
       nodeId: args.node_id,
@@ -196,15 +215,16 @@ export const getTreeSummary = defineTool({
     "Compact indented text summary of a node's subtree: one line per node with type, name, id, and dimensions. Much cheaper than get_tree or get_jsx for understanding structure. Use it to orient before diving into specific nodes. Depth defaults to 3, max 10; nodes past the depth show a child-count hint.",
   schema: z.object({
     node_id: z.string().optional().describe("Subtree root; omit for the current page"),
-    depth: z.number().optional().describe("Max depth, default 3, max 10"),
+    depth: z.number().int().min(0).max(10).optional().describe("Max depth, default 3, max 10"),
   }),
   annotations: { readOnlyHint: true },
   run: (args) => {
     const id = args.node_id ? JSON.stringify(args.node_id) : "null";
-    const depth = Math.min(args.depth ?? 3, 10);
+    const depth = args.depth ?? 3;
     return exec(`return (async () => {
   const root = ${id} ? await figma.getNodeByIdAsync(${id}) : figma.currentPage;
   if (!root) throw new Error("node not found");
+  if (root.type === "PAGE" && typeof root.loadAsync === "function") await root.loadAsync();
   const max = ${depth};
   const out = [];
   function walk(n, d, pad) {
@@ -234,9 +254,9 @@ export const getLayout = defineTool({
     "A 2D map of one frame for placing and aligning things. Returns a wireframe image (every child outlined and labelled with id, position and size over a faded screenshot, shared columns as dashed guides, problems in red), an ASCII grid with px rulers, the x positions children share, and issues: overflow past the frame, overlapping nodes, and edges that almost line up with a column. Read it before moving nodes, and again after.",
   schema: z.object({
     node_id: z.string().describe("The frame to map"),
-    cell: z.number().optional().describe("Pixels per character, default 10"),
+    cell: z.number().positive().optional().describe("Pixels per character, default 10"),
     tolerance: z.number().optional().describe("Edges within this many px count as aligned, default 2"),
-    max_depth: z.number().optional().describe("How deep to open groups and frames, default 4"),
+    max_depth: z.number().int().min(0).optional().describe("How deep to open groups and frames, default 4"),
     render: z.boolean().optional().describe("false skips the wireframe image"),
   }),
   annotations: { readOnlyHint: true },
@@ -251,7 +271,8 @@ export const getLayout = defineTool({
       const { map, image: img, ...rest } = r;
       const c: Content[] = [];
       if (img) c.push(image(img.data, img.mimeType));
-      c.push(...text(`${map}\n\n${JSON.stringify(rest, null, 2)}`));
+      const suffix = img?.note ? `\n\nnote: ${img.note}` : "";
+      c.push(...text(`${map}\n\n${JSON.stringify(rest, null, 2)}${suffix}`));
       return c;
     }),
 });
@@ -263,7 +284,7 @@ export const getScreenshot = defineTool({
     viewport: z.boolean().optional().describe("true: current viewport; false: whole page"),
     node_id: z.string().optional().describe("Render this node instead"),
     format: z.enum(["png", "jpg"]).optional(),
-    scale: z.number().optional().describe("Export scale, default 1"),
+    scale: z.number().positive().optional().describe("Export scale, default 1"),
   }),
   annotations: { readOnlyHint: true },
   run: (args) =>
@@ -288,12 +309,26 @@ export const getSelection = defineTool({
     try {
       const res = await callPlugin("get_selection", {});
       return json(res);
-    } catch {
+    } catch (err) {
       const cached = selectionCache();
       if (cached && Date.now() - cached.at < SELECTION_CACHE_MS) {
-        return text(JSON.stringify({ nodes: cached.nodes, source: "push" }, null, 2));
+        return text(
+          JSON.stringify(
+            {
+              count: cached.count ?? cached.nodes.length,
+              nodes: cached.nodes,
+              source: "push",
+            },
+            null,
+            2,
+          ),
+        );
       }
-      return json({ count: 0, nodes: [], error: "No selection or plugin offline" });
+      return json({
+        count: 0,
+        nodes: [],
+        error: err instanceof Error ? err.message : "No selection or plugin offline",
+      });
     }
   },
 });
@@ -305,7 +340,8 @@ export const getComputedStyles = defineTool({
   annotations: { readOnlyHint: true },
   run: (args) =>
     exec(`return (async () => {
-  const hex = (c) => "#" + ((Math.round(c.r*255)<<16) | (Math.round(c.g*255)<<8) | Math.round(c.b*255)).toString(16).padStart(6, "0");
+  const ch = (v) => Math.min(255, Math.max(0, Math.round(v * 255)));
+  const hex = (c) => "#" + ((ch(c.r)<<16) | (ch(c.g)<<8) | ch(c.b)).toString(16).padStart(6, "0");
   const paint = (f) => f.type === "SOLID" && f.color ? hex(f.color) : f.type;
   const out = {};
   for (const id of ${JSON.stringify(args.node_ids)}) {
@@ -313,8 +349,8 @@ export const getComputedStyles = defineTool({
     if (!n) { out[id] = null; continue; }
     const s = {};
     try { if ("fills" in n && Array.isArray(n.fills)) s.fills = n.fills.filter(f => f.visible !== false).map(paint); } catch {}
-    try { if ("strokes" in n && Array.isArray(n.strokes)) s.strokes = n.strokes.map(paint); } catch {}
-    try { if (n.type === "TEXT" && typeof n.fontSize === "number") { s.fontSize = n.fontSize; s.fontFamily = n.fontName.family; s.fontStyle = n.fontName.style; } } catch {}
+    try { if ("strokes" in n && Array.isArray(n.strokes)) s.strokes = n.strokes.filter(f => f.visible !== false).map(paint); } catch {}
+    try { if (n.type === "TEXT" && typeof n.fontSize === "number") { s.fontSize = n.fontSize; if (n.fontName && n.fontName !== figma.mixed) { s.fontFamily = n.fontName.family; s.fontStyle = n.fontName.style; } } } catch {}
     try { if ("cornerRadius" in n && typeof n.cornerRadius === "number") s.cornerRadius = n.cornerRadius; } catch {}
     try { if ("opacity" in n) s.opacity = n.opacity; } catch {}
     out[id] = s;
@@ -335,13 +371,17 @@ export const getFillImage = defineTool({
   const fill = "fills" in n && Array.isArray(n.fills) ? n.fills.find(f => f.type === "IMAGE" && f.visible !== false) : null;
   if (!fill) throw new Error("node has no image fill");
   const img = figma.getImageByHash(fill.imageHash);
+  if (!img) throw new Error("image hash not found");
   const bytes = await img.getBytesAsync();
   const b64 = await figma.base64Encode(bytes);
   return { data: b64, mimeType: img.getMimeTypeAsync ? await img.getMimeTypeAsync() : "image/png", size: bytes.length };
-})()`).then((r: any) => [
-    image(r.data, r.mimeType ?? "image/png"),
-    ...text(`size: ${r.size} bytes`),
-  ]),
+})()`).then((r: any) => {
+      const v = r?.value ?? r;
+      if (!v || typeof v.data !== "string") {
+        throw new Error("failed to extract image fill bytes");
+      }
+      return [image(v.data, v.mimeType ?? "image/png"), ...text(`size: ${v.size} bytes`)];
+    }),
 });
 
 export const exportNode = defineTool({
@@ -350,7 +390,7 @@ export const exportNode = defineTool({
   schema: z.object({
     node_id: z.string(),
     format: z.enum(["png", "jpg", "svg", "pdf"]).optional(),
-    scale: z.number().optional().describe("Raster scale, default 2"),
+    scale: z.number().positive().optional().describe("Raster scale, default 2"),
   }),
   annotations: { readOnlyHint: true },
   run: (args) =>
